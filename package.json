@@ -1,0 +1,22 @@
+{
+  "name": "helm-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Helm Browser Companion — Tab & history search, OAuth tab auto-close, activity & procrastination awareness, Sad Pip site blocker, LinkedIn context, and rapid task capture for Helm.",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "zip": "npm run build && cd dist && zip -r ../helm-extension.zip ."
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "@types/node": "^22.15.18",
+    "esbuild": "^0.25.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}
