@@ -5,7 +5,9 @@ import * as esbuild from 'esbuild';
 const ROOT = process.cwd();
 const PUBLIC = path.join(ROOT, 'public');
 const isWatch = process.argv.includes('--watch');
-const isDev = isWatch || process.argv.includes('--dev');
+const isStaging = process.argv.includes('--staging');
+const isDev = !isStaging && (isWatch || process.argv.includes('--dev'));
+const buildEnv = isStaging ? 'staging' : isDev ? 'dev' : 'production';
 
 const BROWSER_OUT_DIRS = {
   chromium: path.join(ROOT, 'dist'),
@@ -15,6 +17,12 @@ const BROWSER_OUT_DIRS = {
 
 function buildManifestForTarget(baseManifest, target) {
   const manifest = structuredClone(baseManifest);
+
+  if (buildEnv === 'dev') {
+    manifest.name = `${manifest.name} (Dev)`;
+  } else if (buildEnv === 'staging') {
+    manifest.name = `${manifest.name} (Staging)`;
+  }
 
   if (target === 'firefox') {
     manifest.background = {
@@ -49,8 +57,13 @@ function copyStaticAssets(outDir, target) {
   const targetManifest = buildManifestForTarget(baseManifest, target);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(targetManifest, null, 2) + '\n');
 
+  const iconPrefix =
+    buildEnv === 'dev' ? 'icon-dev' : buildEnv === 'staging' ? 'icon-staging' : 'icon';
+
   for (const size of [16, 48, 128]) {
-    const srcIcon = path.join(PUBLIC, 'icons', `icon-${size}.png`);
+    const preferredIcon = path.join(PUBLIC, 'icons', `${iconPrefix}-${size}.png`);
+    const fallbackIcon = path.join(PUBLIC, 'icons', `icon-${size}.png`);
+    const srcIcon = fs.existsSync(preferredIcon) ? preferredIcon : fallbackIcon;
     if (fs.existsSync(srcIcon)) {
       fs.copyFileSync(srcIcon, path.join(outDir, 'icons', `icon-${size}.png`));
     }
@@ -62,9 +75,12 @@ function copyStaticAssets(outDir, target) {
 function createEsbuildTargets(outDir) {
   const commonOptions = {
     bundle: true,
-    sourcemap: isDev,
+    sourcemap: isDev || isStaging,
     target: ['chrome120', 'firefox115', 'safari16'],
     logLevel: 'info',
+    define: {
+      __HELM_ENV__: JSON.stringify(buildEnv),
+    },
   };
 
   return [

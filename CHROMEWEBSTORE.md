@@ -1,6 +1,6 @@
 # Chrome Web Store Listing & Submission Guide — Helm Extension
 
-> **Last Updated:** 2026-11-28  
+> **Last Updated:** 2026-11-29  
 > **Current Version:** 1.0.0  
 > **Build Artifact for CWS & Edge:** `helm-extension-chromium.zip` (generated via `npm run zip`)
 

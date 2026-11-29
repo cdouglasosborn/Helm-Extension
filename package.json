@@ -8,6 +8,7 @@
     "icons": "node scripts/generate-icons.mjs",
     "build": "node scripts/build.mjs",
     "build:dev": "node scripts/build.mjs --dev",
+    "build:staging": "node scripts/build.mjs --staging",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

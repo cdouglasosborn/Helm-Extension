@@ -1,3 +1,4 @@
+import { getExtensionAppEnv } from '../shared/appEnv';
 import { detectBrowserName, getExtensionApi } from '../shared/browserApi';
 import type { CreateTaskFromExtensionPayload, TaskBucket, TaskPriority } from '../shared/protocol';
 import { parseRapidTaskInput } from '../shared/taskParser';
@@ -22,6 +23,7 @@ const pageDomainEl = document.getElementById('page-domain') as HTMLSpanElement;
 const pageUrlEl = document.getElementById('page-url') as HTMLSpanElement;
 const connectionPill = document.getElementById('connection-pill') as HTMLDivElement;
 const connectionLabel = document.getElementById('connection-label') as HTMLSpanElement;
+const envBadgeEl = document.getElementById('env-badge') as HTMLSpanElement | null;
 const submitBtn = document.getElementById('submit-btn') as HTMLButtonElement;
 const feedbackEl = document.getElementById('feedback') as HTMLDivElement;
 const historyOptInRow = document.getElementById('history-optin-row') as HTMLDivElement;
@@ -77,7 +79,20 @@ function updateBlockButtonLabel(): void {
   }
 }
 
+function renderEnvBadge(): void {
+  if (!envBadgeEl) return;
+  const env = getExtensionAppEnv();
+  if (env === 'production') {
+    envBadgeEl.classList.add('hidden');
+    return;
+  }
+  envBadgeEl.textContent = env === 'dev' ? 'DEV' : 'STAGING';
+  envBadgeEl.className = `env-badge ${env}`;
+  envBadgeEl.title = `Helm Extension ${env === 'dev' ? 'Development' : 'Staging'} build`;
+}
+
 async function init(): Promise<void> {
+  renderEnvBadge();
   const res = await ext.runtime.sendMessage({ type: 'GET_POPUP_STATE' });
   if (res?.ok) {
     const connected = Boolean(res.connected);

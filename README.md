@@ -1,6 +1,6 @@
 # Helm Extension
 
-Cross-browser Manifest V3 companion extension for the **Helm** desktop focus workspace (`Apollo/apollo-app/`).
+Cross-browser Manifest V3 companion extension for the **Helm** desktop app ([`apps/desktop/`](../desktop)). Talks to Desktop over `http://127.0.0.1:13793/api/extension/*` and uses `parseRapidTaskInput` from `@helm/core`.
 
 Supports **95%+ of desktop browser users** out of the box:
 - **Chromium (`dist/`):** Google Chrome, Microsoft Edge, Brave, Arc, Opera, Vivaldi
@@ -20,14 +20,20 @@ Supports **95%+ of desktop browser users** out of the box:
 
 ## Development & Building
 
+Run from the monorepo root:
+
 ```bash
-npm install
-npm run icons        # Regenerate 16/48/128 PNG icons
-npm run typecheck    # Strict TypeScript check
-npm test             # Vitest unit tests
-npm run build        # Build dist/ (Chromium), dist-firefox/, and dist-safari/
-npm run zip:all      # Package clean store ZIPs (excludes .map and dev files)
+pnpm install
+pnpm --filter helm-extension icons          # Regenerate 16/48/128 PNG icons
+pnpm --filter helm-extension typecheck
+pnpm --filter helm-extension test
+pnpm --filter helm-extension build          # dist/, dist-firefox/, dist-safari/
+pnpm --filter helm-extension build:dev      # Grayscale DEV icons + popup badge
+pnpm --filter helm-extension build:staging  # Grayscale STG icons + STAGING badge
+pnpm --filter helm-extension zip:all        # Clean store ZIPs (no .map/dev files)
 ```
+
+Store releases: `pnpm release:browser -- <chrome|edge|firefox|safari|all>` (see `.agents/skills/helm-release-manager/`).
 
 ### Load Unpacked for Testing
 - **Chrome / Edge / Brave / Arc:** Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select `dist/`.

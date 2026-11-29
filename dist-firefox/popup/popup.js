@@ -1,3 +1,11 @@
+// src/shared/appEnv.ts
+function getExtensionAppEnv() {
+  const raw = (true ? "production" : "production").trim().toLowerCase();
+  if (raw === "dev" || raw === "development") return "dev";
+  if (raw === "staging" || raw === "stage") return "staging";
+  return "production";
+}
+
 // src/shared/browserApi.ts
 function getExtensionApi() {
   const g = globalThis;
@@ -2155,6 +2163,7 @@ var pageDomainEl = document.getElementById("page-domain");
 var pageUrlEl = document.getElementById("page-url");
 var connectionPill = document.getElementById("connection-pill");
 var connectionLabel = document.getElementById("connection-label");
+var envBadgeEl = document.getElementById("env-badge");
 var submitBtn = document.getElementById("submit-btn");
 var feedbackEl = document.getElementById("feedback");
 var historyOptInRow = document.getElementById("history-optin-row");
@@ -2202,7 +2211,19 @@ function updateBlockButtonLabel() {
     toggleCalmBtn.textContent = isCalmEnabled ? "Calm Mode: ON" : "Calm Mode: OFF";
   }
 }
+function renderEnvBadge() {
+  if (!envBadgeEl) return;
+  const env = getExtensionAppEnv();
+  if (env === "production") {
+    envBadgeEl.classList.add("hidden");
+    return;
+  }
+  envBadgeEl.textContent = env === "dev" ? "DEV" : "STAGING";
+  envBadgeEl.className = `env-badge ${env}`;
+  envBadgeEl.title = `Helm Extension ${env === "dev" ? "Development" : "Staging"} build`;
+}
 async function init() {
+  renderEnvBadge();
   const res = await ext.runtime.sendMessage({ type: "GET_POPUP_STATE" });
   if (res?.ok) {
     const connected = Boolean(res.connected);
