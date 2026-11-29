@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Add to Helm</title>
+  <title>Helm Focus Companion</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -21,7 +21,7 @@
 
     <form id="task-form" class="form">
       <div class="field">
-        <label for="task-input" class="label">Save page as a task</label>
+        <label for="task-input" class="label">Save page as a focus task</label>
         <input
           id="task-input"
           type="text"
@@ -66,6 +66,13 @@
 
       <div id="feedback" class="feedback hidden" role="status"></div>
     </form>
+
+    <div id="history-optin-row" class="optin-row hidden">
+      <span class="optin-text">Optional: search recent history from Helm</span>
+      <button id="enable-history-btn" type="button" class="btn-optin">
+        Enable
+      </button>
+    </div>
 
     <footer class="footer">
       <button id="toggle-calm-btn" type="button" class="btn-footer hidden">

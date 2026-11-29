@@ -1,5 +1,8 @@
+import { detectBrowserName, getExtensionApi } from '../shared/browserApi';
 import type { CreateTaskFromExtensionPayload, TaskBucket, TaskPriority } from '../shared/protocol';
 import { parseRapidTaskInput } from '../shared/taskParser';
+
+const ext = getExtensionApi();
 
 let selectedBucket: TaskBucket = 'today';
 let selectedDuration = 30;
@@ -10,6 +13,7 @@ let isDomainBlocked = false;
 let currentCalmPlatform: string | null = null;
 let isCalmEnabled = false;
 let isLockdownActive = false;
+let browserName: string = detectBrowserName();
 
 const taskInput = document.getElementById('task-input') as HTMLInputElement;
 const parsedTokensEl = document.getElementById('parsed-tokens') as HTMLDivElement;
@@ -20,6 +24,8 @@ const connectionPill = document.getElementById('connection-pill') as HTMLDivElem
 const connectionLabel = document.getElementById('connection-label') as HTMLSpanElement;
 const submitBtn = document.getElementById('submit-btn') as HTMLButtonElement;
 const feedbackEl = document.getElementById('feedback') as HTMLDivElement;
+const historyOptInRow = document.getElementById('history-optin-row') as HTMLDivElement;
+const enableHistoryBtn = document.getElementById('enable-history-btn') as HTMLButtonElement;
 const toggleCalmBtn = document.getElementById('toggle-calm-btn') as HTMLButtonElement;
 const toggleBlockBtn = document.getElementById('toggle-block-btn') as HTMLButtonElement;
 const openHelmBtn = document.getElementById('open-helm-btn') as HTMLButtonElement;
@@ -72,11 +78,20 @@ function updateBlockButtonLabel(): void {
 }
 
 async function init(): Promise<void> {
-  const res = await chrome.runtime.sendMessage({ type: 'GET_POPUP_STATE' });
+  const res = await ext.runtime.sendMessage({ type: 'GET_POPUP_STATE' });
   if (res?.ok) {
     const connected = Boolean(res.connected);
+    if (typeof res.browserName === 'string' && res.browserName) {
+      browserName = res.browserName;
+    }
     connectionPill.className = `status-pill ${connected ? 'connected' : 'disconnected'}`;
-    connectionLabel.textContent = connected ? 'Helm Active' : 'Helm Offline';
+    connectionLabel.textContent = connected ? 'Helm Active' : 'Standalone Mode';
+
+    if (res.historySupported && !res.historyGranted) {
+      historyOptInRow.classList.remove('hidden');
+    } else {
+      historyOptInRow.classList.add('hidden');
+    }
 
     if (res.tab) {
       currentUrl = res.tab.url || null;
@@ -139,33 +154,52 @@ form.addEventListener('submit', async (e) => {
   const parsed = parseRapidTaskInput(raw, new Date(), selectedBucket);
   const hasDurationToken = parsed.matchedTokens.some((t) => t.startsWith('~'));
   const hasPriorityToken = parsed.matchedTokens.some((t) => t.startsWith('!'));
+  const hasAppToken = parsed.matchedTokens.some((t) => t.startsWith('#'));
 
   const payload: CreateTaskFromExtensionPayload = {
     rawInput: raw,
     title: parsed.cleanTitle || raw,
     url: currentUrl,
-    notes: currentUrl ? `Saved from Chrome: ${currentUrl}` : '',
+    notes: currentUrl ? `Saved from ${browserName}: ${currentUrl}` : '',
     bucket: parsed.bucket,
     plannedDate: parsed.plannedDate,
     durationMinutes: hasDurationToken ? parsed.durationMinutes : selectedDuration,
     priority: hasPriorityToken ? parsed.priority : selectedPriority,
-    targetApp: parsed.targetApp || 'Chrome',
+    targetApp: hasAppToken ? parsed.targetApp : browserName,
   };
 
-  const res = await chrome.runtime.sendMessage({ type: 'CREATE_TASK', payload });
+  const res = await ext.runtime.sendMessage({ type: 'CREATE_TASK', payload });
   submitBtn.disabled = false;
 
   if (res?.ok) {
     showFeedback(`Added to ${payload.bucket} in Helm!`, 'success');
     window.setTimeout(() => window.close(), 750);
   } else {
-    showFeedback('Could not reach Helm desktop app. Open Helm and try again.', 'error');
+    showFeedback(
+      'Helm desktop app is not running. Site blocking & Calm Mode still work standalone.',
+      'error',
+    );
+  }
+});
+
+enableHistoryBtn.addEventListener('click', async () => {
+  try {
+    const granted = await ext.permissions.request({ permissions: ['history'] });
+    if (granted) {
+      historyOptInRow.classList.add('hidden');
+      await ext.runtime.sendMessage({ type: 'HISTORY_PERMISSION_GRANTED' });
+      showFeedback('History search enabled for Helm.', 'success');
+    } else {
+      showFeedback('History access stays off. All other features work normally.', 'error');
+    }
+  } catch {
+    showFeedback('History search is not supported in this browser.', 'error');
   }
 });
 
 toggleCalmBtn.addEventListener('click', async () => {
   if (!currentCalmPlatform) return;
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: 'TOGGLE_CALM_PLATFORM',
     platform: currentCalmPlatform,
   });
@@ -181,7 +215,7 @@ toggleCalmBtn.addEventListener('click', async () => {
 
 toggleBlockBtn.addEventListener('click', async () => {
   if (!currentDomain) return;
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: 'TOGGLE_BLOCK_DOMAIN',
     domain: currentDomain,
   });
@@ -200,7 +234,7 @@ toggleBlockBtn.addEventListener('click', async () => {
 });
 
 openHelmBtn.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
+  await ext.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
   window.close();
 });
 

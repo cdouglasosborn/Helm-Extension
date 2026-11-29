@@ -1,4 +1,13 @@
 import {
+  createRepeatingAlarmSafe,
+  detectBrowserName,
+  getExtensionApi,
+  getSessionStorage,
+  hasHistoryPermission,
+  isHistoryApiSupported,
+  queryIdleStateSafe,
+} from '../shared/browserApi';
+import {
   CHALLENGE_PHRASES,
   computeTopWebsites,
   DEFAULT_PROCRASTINATION_DOMAINS,
@@ -28,17 +37,18 @@ import {
   type ExtensionBlocklistConfig,
   type ExtensionCommand,
   type FocusContextSnapshot,
-  type LinkedInProfileData,
   type SiteAccessOverride,
 } from '../shared/protocol';
+
+const ext = getExtensionApi();
 
 const STORAGE_BLOCKLIST_KEY = 'helm_blocklist_config';
 const STORAGE_OVERRIDES_KEY = 'helm_site_overrides';
 const STORAGE_CONNECTED_KEY = 'helm_desktop_connected';
-const STORAGE_LINKEDIN_TAB_KEY = 'helm_linkedin_scrape_tab_id';
 const STORAGE_DAILY_BUDGET_KEY = 'helm_daily_budget_usage';
 const STORAGE_FOCUS_CONTEXT_KEY = 'helm_focus_context';
 const STORAGE_USAGE_BUFFER_KEY = 'helm_usage_buffer';
+const STORAGE_ACTIVE_TRACKING_KEY = 'helm_active_tracking_tick';
 
 const ALARM_HEARTBEAT = 'helm_heartbeat';
 const ALARM_INDEX_SYNC = 'helm_index_sync';
@@ -63,14 +73,29 @@ interface ActiveTrackingTick {
   lastTickMs: number;
 }
 
-let activeTracking: ActiveTrackingTick = {
-  domain: null,
-  isBlockedTarget: false,
-  lastTickMs: Date.now(),
-};
+let historyListenerAttached = false;
+
+async function getActiveTracking(): Promise<ActiveTrackingTick> {
+  const session = getSessionStorage();
+  const stored = await session.get(STORAGE_ACTIVE_TRACKING_KEY);
+  const raw = stored[STORAGE_ACTIVE_TRACKING_KEY] as ActiveTrackingTick | undefined;
+  if (raw && typeof raw.lastTickMs === 'number') {
+    return raw;
+  }
+  return {
+    domain: null,
+    isBlockedTarget: false,
+    lastTickMs: Date.now(),
+  };
+}
+
+async function saveActiveTracking(tick: ActiveTrackingTick): Promise<void> {
+  const session = getSessionStorage();
+  await session.set({ [STORAGE_ACTIVE_TRACKING_KEY]: tick });
+}
 
 async function getBlocklistConfig(): Promise<Required<ExtensionBlocklistConfig>> {
-  const stored = await chrome.storage.local.get(STORAGE_BLOCKLIST_KEY);
+  const stored = await ext.storage.local.get(STORAGE_BLOCKLIST_KEY);
   const raw = stored[STORAGE_BLOCKLIST_KEY] as ExtensionBlocklistConfig | undefined;
   if (raw && Array.isArray(raw.procrastinationDomains)) {
     return normalizeBlocklistConfig(raw);
@@ -79,7 +104,7 @@ async function getBlocklistConfig(): Promise<Required<ExtensionBlocklistConfig>>
 }
 
 async function getFocusContext(): Promise<FocusContextSnapshot> {
-  const stored = await chrome.storage.local.get(STORAGE_FOCUS_CONTEXT_KEY);
+  const stored = await ext.storage.local.get(STORAGE_FOCUS_CONTEXT_KEY);
   const raw = stored[STORAGE_FOCUS_CONTEXT_KEY] as FocusContextSnapshot | undefined;
   return (
     raw ?? {
@@ -93,7 +118,7 @@ async function getFocusContext(): Promise<FocusContextSnapshot> {
 
 async function saveFocusContext(ctx: FocusContextSnapshot): Promise<void> {
   const prev = await getFocusContext();
-  await chrome.storage.local.set({ [STORAGE_FOCUS_CONTEXT_KEY]: ctx });
+  await ext.storage.local.set({ [STORAGE_FOCUS_CONTEXT_KEY]: ctx });
   if (prev.isActive !== ctx.isActive || prev.targetDomain !== ctx.targetDomain) {
     await notifyAllTabsRecheck();
   }
@@ -101,13 +126,13 @@ async function saveFocusContext(ctx: FocusContextSnapshot): Promise<void> {
 
 async function getDailyBudgetUsage(): Promise<DailyBudgetUsageState> {
   const todayKey = getLocalDateKey();
-  const stored = await chrome.storage.local.get(STORAGE_DAILY_BUDGET_KEY);
+  const stored = await ext.storage.local.get(STORAGE_DAILY_BUDGET_KEY);
   const raw = stored[STORAGE_DAILY_BUDGET_KEY] as DailyBudgetUsageState | undefined;
   if (raw && raw.dateKey === todayKey && typeof raw.usedSeconds === 'number') {
     return raw;
   }
   const fresh: DailyBudgetUsageState = { dateKey: todayKey, usedSeconds: 0 };
-  await chrome.storage.local.set({ [STORAGE_DAILY_BUDGET_KEY]: fresh });
+  await ext.storage.local.set({ [STORAGE_DAILY_BUDGET_KEY]: fresh });
   return fresh;
 }
 
@@ -117,12 +142,12 @@ async function addDailyBudgetSeconds(deltaSeconds: number): Promise<DailyBudgetU
     dateKey: current.dateKey,
     usedSeconds: current.usedSeconds + Math.max(0, Math.round(deltaSeconds)),
   };
-  await chrome.storage.local.set({ [STORAGE_DAILY_BUDGET_KEY]: next });
+  await ext.storage.local.set({ [STORAGE_DAILY_BUDGET_KEY]: next });
   return next;
 }
 
 async function recordUsageDelta(delta: DomainUsageDelta): Promise<void> {
-  const stored = await chrome.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
+  const stored = await ext.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
   const buffer = (stored[STORAGE_USAGE_BUFFER_KEY] as Record<string, DomainUsageDelta> | undefined) ?? {};
   const existing = buffer[delta.domain] ?? {
     domain: delta.domain,
@@ -136,11 +161,11 @@ async function recordUsageDelta(delta: DomainUsageDelta): Promise<void> {
     blockedAttempts: (existing.blockedAttempts ?? 0) + (delta.blockedAttempts ?? 0),
     returnedToHelmCount: (existing.returnedToHelmCount ?? 0) + (delta.returnedToHelmCount ?? 0),
   };
-  await chrome.storage.local.set({ [STORAGE_USAGE_BUFFER_KEY]: buffer });
+  await ext.storage.local.set({ [STORAGE_USAGE_BUFFER_KEY]: buffer });
 }
 
 async function flushUsageBuffer(): Promise<void> {
-  const stored = await chrome.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
+  const stored = await ext.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
   const buffer = (stored[STORAGE_USAGE_BUFFER_KEY] as Record<string, DomainUsageDelta> | undefined) ?? {};
   const entries = Object.values(buffer).filter(
     (e) => e.activeSeconds > 0 || (e.blockedAttempts ?? 0) > 0 || (e.returnedToHelmCount ?? 0) > 0,
@@ -154,16 +179,16 @@ async function flushUsageBuffer(): Promise<void> {
     }),
   });
   if (res.ok) {
-    await chrome.storage.local.set({ [STORAGE_USAGE_BUFFER_KEY]: {} });
+    await ext.storage.local.set({ [STORAGE_USAGE_BUFFER_KEY]: {} });
   }
 }
 
 async function notifyAllTabsRecheck(): Promise<void> {
-  const tabs = await chrome.tabs.query({});
+  const tabs = await ext.tabs.query({});
   for (const tab of tabs) {
     if (typeof tab.id === 'number' && tab.url && /^https?:\/\//i.test(tab.url)) {
       try {
-        await chrome.tabs.sendMessage(tab.id, { type: 'RECHECK_BLOCK_STATUS' });
+        await ext.tabs.sendMessage(tab.id, { type: 'RECHECK_BLOCK_STATUS' });
       } catch {
         // Ignore tabs without content script
       }
@@ -173,13 +198,13 @@ async function notifyAllTabsRecheck(): Promise<void> {
 
 async function saveBlocklistConfig(config: ExtensionBlocklistConfig): Promise<void> {
   const normalized = normalizeBlocklistConfig(config);
-  await chrome.storage.local.set({ [STORAGE_BLOCKLIST_KEY]: normalized });
+  await ext.storage.local.set({ [STORAGE_BLOCKLIST_KEY]: normalized });
   // Notify all open tabs so blocker overlay and Calm Mode update immediately
-  const tabs = await chrome.tabs.query({});
+  const tabs = await ext.tabs.query({});
   for (const tab of tabs) {
     if (typeof tab.id === 'number' && tab.url && /^https?:\/\//i.test(tab.url)) {
       try {
-        await chrome.tabs.sendMessage(tab.id, { type: 'BLOCKLIST_UPDATED', config: normalized });
+        await ext.tabs.sendMessage(tab.id, { type: 'BLOCKLIST_UPDATED', config: normalized });
       } catch {
         // Ignore tabs without content script
       }
@@ -188,7 +213,7 @@ async function saveBlocklistConfig(config: ExtensionBlocklistConfig): Promise<vo
 }
 
 async function getOverrides(): Promise<Record<string, SiteAccessOverride>> {
-  const stored = await chrome.storage.local.get(STORAGE_OVERRIDES_KEY);
+  const stored = await ext.storage.local.get(STORAGE_OVERRIDES_KEY);
   const raw = (stored[STORAGE_OVERRIDES_KEY] as Record<string, SiteAccessOverride> | undefined) ?? {};
   const now = Date.now();
   const pruned: Record<string, SiteAccessOverride> = {};
@@ -201,7 +226,7 @@ async function getOverrides(): Promise<Record<string, SiteAccessOverride>> {
     }
   }
   if (changed) {
-    await chrome.storage.local.set({ [STORAGE_OVERRIDES_KEY]: pruned });
+    await ext.storage.local.set({ [STORAGE_OVERRIDES_KEY]: pruned });
   }
   return pruned;
 }
@@ -219,9 +244,9 @@ async function setOverride(domain: string, mode: 'two_min' | 'dim' | 'unrestrict
     expiresAt: Date.now() + durationMs,
   };
   overrides[domain] = entry;
-  await chrome.storage.local.set({ [STORAGE_OVERRIDES_KEY]: overrides });
+  await ext.storage.local.set({ [STORAGE_OVERRIDES_KEY]: overrides });
   if (mode === 'two_min') {
-    await chrome.alarms.create(`${ALARM_OVERRIDE_CHECK}:${domain}`, {
+    await ext.alarms.create(`${ALARM_OVERRIDE_CHECK}:${domain}`, {
       when: entry.expiresAt + 300,
     });
   }
@@ -237,20 +262,20 @@ async function bridgeFetch<T = unknown>(
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        'X-Helm-Extension-Version': chrome.runtime.getManifest().version,
+        'X-Helm-Extension-Version': ext.runtime.getManifest().version,
         ...(options?.headers ?? {}),
       },
     });
     if (!res.ok) {
-      await chrome.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
+      await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
       return { ok: false };
     }
-    await chrome.storage.local.set({ [STORAGE_CONNECTED_KEY]: true });
+    await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: true });
     const text = await res.text();
     if (!text) return { ok: true };
     return { ok: true, data: JSON.parse(text) as T };
   } catch {
-    await chrome.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
+    await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
     return { ok: false };
   }
 }
@@ -456,17 +481,18 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<{
 async function reportCurrentActivity(): Promise<void> {
   try {
     const now = Date.now();
-    const idleState = await chrome.idle.queryState(60);
-    const lastFocused = await chrome.windows.getLastFocused({ populate: true });
-    const isChromeActive = Boolean(lastFocused?.focused) && idleState === 'active';
+    const idleState = await queryIdleStateSafe(60);
+    const lastFocused = await ext.windows.getLastFocused({ populate: true });
+    const isBrowserActive = Boolean(lastFocused?.focused) && idleState === 'active';
     const activeTab = lastFocused?.tabs?.find((t) => t.active) ?? null;
 
     const url = activeTab?.url ?? null;
     const title = activeTab?.title ?? null;
 
     // Accrue active browsing time since last tick (capped at 60s to avoid sleep jumps)
+    const activeTracking = await getActiveTracking();
     const elapsedSec = Math.min(60, Math.max(0, Math.round((now - activeTracking.lastTickMs) / 1000)));
-    if (elapsedSec > 0 && activeTracking.domain && isChromeActive) {
+    if (elapsedSec > 0 && activeTracking.domain && isBrowserActive) {
       await recordUsageDelta({
         domain: activeTracking.domain,
         activeSeconds: elapsedSec,
@@ -483,19 +509,19 @@ async function reportCurrentActivity(): Promise<void> {
     }
 
     const status = await getBlockStatusForUrl(url);
-    activeTracking = {
-      domain: isChromeActive ? status.domain : null,
-      isBlockedTarget: isChromeActive && status.isProcrastinationSite && status.blockMode !== 'blocked',
+    await saveActiveTracking({
+      domain: isBrowserActive ? status.domain : null,
+      isBlockedTarget: isBrowserActive && status.isProcrastinationSite && status.blockMode !== 'blocked',
       lastTickMs: now,
-    };
+    });
 
     const payload: ActiveBrowserActivity = {
-      isChromeActive,
+      isChromeActive: isBrowserActive,
       url,
       title,
       domain: status.domain,
       appLabel: deriveAppLabel(status.domain, title),
-      isProcrastinating: isChromeActive && status.isProcrastinationSite,
+      isProcrastinating: isBrowserActive && status.isProcrastinationSite,
       blockMode: status.blockMode,
       dailyBudgetUsedSeconds: status.dailyBudgetUsedSeconds,
       dailyBudgetRemainingSeconds: status.dailyBudgetRemainingSeconds,
@@ -504,13 +530,13 @@ async function reportCurrentActivity(): Promise<void> {
     };
 
     if (status.lockdownActive) {
-      await chrome.action.setBadgeText({ text: '🔒' });
-      await chrome.action.setBadgeBackgroundColor({ color: '#7c3aed' });
+      await ext.action.setBadgeText({ text: '🔒' });
+      await ext.action.setBadgeBackgroundColor({ color: '#7c3aed' });
     } else if (payload.isProcrastinating) {
-      await chrome.action.setBadgeText({ text: '!' });
-      await chrome.action.setBadgeBackgroundColor({ color: '#e11d48' });
+      await ext.action.setBadgeText({ text: '!' });
+      await ext.action.setBadgeBackgroundColor({ color: '#e11d48' });
     } else {
-      await chrome.action.setBadgeText({ text: '' });
+      await ext.action.setBadgeText({ text: '' });
     }
 
     await bridgeFetch('/api/extension/activity', {
@@ -523,7 +549,7 @@ async function reportCurrentActivity(): Promise<void> {
 }
 
 async function syncTabsAndHistory(includeHistory = false): Promise<void> {
-  const rawTabs = await chrome.tabs.query({});
+  const rawTabs = await ext.tabs.query({});
   const tabs: BrowserTabEntry[] = rawTabs
     .filter((t): t is chrome.tabs.Tab & { id: number; url: string } => typeof t.id === 'number' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
     .map((t) => ({
@@ -539,24 +565,28 @@ async function syncTabsAndHistory(includeHistory = false): Promise<void> {
     }));
 
   let history: BrowserHistoryEntry[] | undefined;
-  if (includeHistory) {
-    const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-    const rawHistory = await chrome.history.search({
-      text: '',
-      startTime: ninetyDaysAgo,
-      maxResults: 2000,
-    });
-    history = rawHistory
-      .filter((h): h is chrome.history.HistoryItem & { url: string } => typeof h.url === 'string' && /^https?:\/\//i.test(h.url))
-      .map((h) => ({
-        id: h.id,
-        title: (h.title ?? h.url).trim(),
-        url: h.url,
-        domain: extractDomain(h.url) ?? '',
-        visitCount: h.visitCount ?? 1,
-        lastVisitTime: h.lastVisitTime ?? 0,
-      }))
-      .filter((h) => h.domain.length > 0);
+  if (includeHistory && (await hasHistoryPermission())) {
+    try {
+      const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
+      const rawHistory = await ext.history.search({
+        text: '',
+        startTime: ninetyDaysAgo,
+        maxResults: 2000,
+      });
+      history = rawHistory
+        .filter((h): h is chrome.history.HistoryItem & { url: string } => typeof h.url === 'string' && /^https?:\/\//i.test(h.url))
+        .map((h) => ({
+          id: h.id,
+          title: (h.title ?? h.url).trim(),
+          url: h.url,
+          domain: extractDomain(h.url) ?? '',
+          visitCount: h.visitCount ?? 1,
+          lastVisitTime: h.lastVisitTime ?? 0,
+        }))
+        .filter((h) => h.domain.length > 0);
+    } catch {
+      // History access unavailable or revoked
+    }
   }
 
   await bridgeFetch('/api/extension/index', {
@@ -570,46 +600,42 @@ async function syncTabsAndHistory(includeHistory = false): Promise<void> {
 }
 
 async function collectAndSendOnboardingData(): Promise<void> {
-  const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
-  const rawHistory = await chrome.history.search({
-    text: '',
-    startTime: ninetyDaysAgo,
-    maxResults: 5000,
-  });
+  if (!(await hasHistoryPermission())) {
+    return;
+  }
+  try {
+    const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
+    const rawHistory = await ext.history.search({
+      text: '',
+      startTime: ninetyDaysAgo,
+      maxResults: 5000,
+    });
 
-  const detectedTools = detectOnboardingTools(rawHistory);
-  const topWebsites = computeTopWebsites(rawHistory, 50);
+    const detectedTools = detectOnboardingTools(rawHistory);
+    const topWebsites = computeTopWebsites(rawHistory, 50);
 
-  await bridgeFetch('/api/extension/onboarding-data', {
-    method: 'POST',
-    body: JSON.stringify({
-      detectedTools,
-      topWebsites,
-      collectedAt: Date.now(),
-    }),
-  });
-}
-
-async function startLinkedInScrape(): Promise<void> {
-  // Open LinkedIn /in/me/ which redirects to the signed-in user's profile page
-  const tab = await chrome.tabs.create({
-    url: 'https://www.linkedin.com/in/me/',
-    active: false,
-  });
-  if (typeof tab.id === 'number') {
-    await chrome.storage.session.set({ [STORAGE_LINKEDIN_TAB_KEY]: tab.id });
+    await bridgeFetch('/api/extension/onboarding-data', {
+      method: 'POST',
+      body: JSON.stringify({
+        detectedTools,
+        topWebsites,
+        collectedAt: Date.now(),
+      }),
+    });
+  } catch {
+    // History access unavailable or revoked
   }
 }
 
 async function closeOAuthTabsAndFocusHelm(): Promise<void> {
-  const tabs = await chrome.tabs.query({});
+  const tabs = await ext.tabs.query({});
   const oauthTabIds = tabs
     .filter((t): t is chrome.tabs.Tab & { id: number } => typeof t.id === 'number' && isHelmOAuthCallbackUrl(t.url))
     .map((t) => t.id);
 
   if (oauthTabIds.length > 0) {
     try {
-      await chrome.tabs.remove(oauthTabIds);
+      await ext.tabs.remove(oauthTabIds);
     } catch {
       // Tab may already be closed
     }
@@ -622,9 +648,9 @@ async function executeCommand(cmd: ExtensionCommand): Promise<void> {
     case 'focus_tab': {
       try {
         if (typeof cmd.windowId === 'number') {
-          await chrome.windows.update(cmd.windowId, { focused: true });
+          await ext.windows.update(cmd.windowId, { focused: true });
         }
-        await chrome.tabs.update(cmd.tabId, { active: true });
+        await ext.tabs.update(cmd.tabId, { active: true });
       } catch {
         // Tab may have been closed
       }
@@ -632,7 +658,7 @@ async function executeCommand(cmd: ExtensionCommand): Promise<void> {
     }
     case 'open_url': {
       if (/^https?:\/\//i.test(cmd.url)) {
-        await chrome.tabs.create({ url: cmd.url, active: true });
+        await ext.tabs.create({ url: cmd.url, active: true });
       }
       break;
     }
@@ -649,7 +675,8 @@ async function executeCommand(cmd: ExtensionCommand): Promise<void> {
       break;
     }
     case 'scrape_linkedin': {
-      await startLinkedInScrape();
+      // Removed for Chrome Web Store single-purpose & data-minimization compliance.
+      // Users configure their role directly inside Helm onboarding.
       break;
     }
     case 'update_blocklist': {
@@ -661,7 +688,7 @@ async function executeCommand(cmd: ExtensionCommand): Promise<void> {
 }
 
 async function sendHeartbeatAndPollCommands(): Promise<void> {
-  const manifest = chrome.runtime.getManifest();
+  const manifest = ext.runtime.getManifest();
   const res = await bridgeFetch<{
     commands?: ExtensionCommand[];
     blocklist?: ExtensionBlocklistConfig;
@@ -671,7 +698,7 @@ async function sendHeartbeatAndPollCommands(): Promise<void> {
     method: 'POST',
     body: JSON.stringify({
       version: manifest.version,
-      browserName: 'Chrome',
+      browserName: detectBrowserName(),
       timestamp: Date.now(),
     }),
   });
@@ -702,29 +729,67 @@ async function sendHeartbeatAndPollCommands(): Promise<void> {
 }
 
 async function ensureAlarms(): Promise<void> {
-  await chrome.alarms.create(ALARM_HEARTBEAT, { periodInMinutes: 0.5 });
-  await chrome.alarms.create(ALARM_INDEX_SYNC, { periodInMinutes: 5 });
-  await chrome.alarms.create(ALARM_USAGE_FLUSH, { periodInMinutes: 1 });
+  await createRepeatingAlarmSafe(ALARM_HEARTBEAT, 0.5);
+  await createRepeatingAlarmSafe(ALARM_INDEX_SYNC, 5);
+  await createRepeatingAlarmSafe(ALARM_USAGE_FLUSH, 1);
+}
+
+async function attachHistoryListenerIfGranted(): Promise<void> {
+  if (historyListenerAttached) return;
+  if (!(await hasHistoryPermission())) return;
+  if (!ext.history?.onVisited) return;
+
+  historyListenerAttached = true;
+  ext.history.onVisited.addListener(async (item) => {
+    const domain = extractDomain(item.url);
+    if (!domain || !item.url) return;
+    await bridgeFetch('/api/extension/history-visit', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: item.id,
+        title: (item.title ?? item.url).trim(),
+        url: item.url,
+        domain,
+        visitCount: item.visitCount ?? 1,
+        lastVisitTime: item.lastVisitTime ?? Date.now(),
+      }),
+    });
+  });
 }
 
 // ==================== Lifecycle & Event Listeners ====================
 
-chrome.runtime.onInstalled.addListener(async () => {
+ext.runtime.onInstalled.addListener(async () => {
   await ensureAlarms();
+  await attachHistoryListenerIfGranted();
   await sendHeartbeatAndPollCommands();
   await syncTabsAndHistory(true);
   await collectAndSendOnboardingData();
   await reportCurrentActivity();
 });
 
-chrome.runtime.onStartup.addListener(async () => {
+ext.runtime.onStartup.addListener(async () => {
   await ensureAlarms();
+  await attachHistoryListenerIfGranted();
   await sendHeartbeatAndPollCommands();
   await syncTabsAndHistory(true);
   await reportCurrentActivity();
 });
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
+// Ensure listener attaches whenever SW wakes up with history already granted
+void attachHistoryListenerIfGranted();
+
+if (ext.permissions?.onAdded) {
+  ext.permissions.onAdded.addListener(async (added) => {
+    if (added.permissions?.includes('history')) {
+      await attachHistoryListenerIfGranted();
+      await syncTabsAndHistory(true);
+      await collectAndSendOnboardingData();
+    }
+  });
+}
+
+ext.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_HEARTBEAT) {
     await sendHeartbeatAndPollCommands();
     await reportCurrentActivity();
@@ -741,11 +806,11 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name.startsWith(`${ALARM_OVERRIDE_CHECK}:`)) {
     const domain = alarm.name.slice(`${ALARM_OVERRIDE_CHECK}:`.length);
     await getOverrides(); // Prunes expired overrides
-    const tabs = await chrome.tabs.query({});
+    const tabs = await ext.tabs.query({});
     for (const tab of tabs) {
       if (typeof tab.id === 'number' && extractDomain(tab.url) === domain) {
         try {
-          await chrome.tabs.sendMessage(tab.id, { type: 'RECHECK_BLOCK_STATUS' });
+          await ext.tabs.sendMessage(tab.id, { type: 'RECHECK_BLOCK_STATUS' });
         } catch {
           // Ignore
         }
@@ -755,18 +820,18 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-chrome.tabs.onActivated.addListener(async () => {
+ext.tabs.onActivated.addListener(async () => {
   await reportCurrentActivity();
   await sendHeartbeatAndPollCommands();
 });
 
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+ext.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url) {
     // Auto-close Helm OAuth callback tabs and return focus to Helm
     if (isHelmOAuthCallbackUrl(tab.url)) {
       await bridgeFetch('/api/extension/focus-helm', { method: 'POST', body: '{}' });
       try {
-        await chrome.tabs.remove(tabId);
+        await ext.tabs.remove(tabId);
       } catch {
         // Tab may already be closed
       }
@@ -778,38 +843,24 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 });
 
-chrome.tabs.onRemoved.addListener(async () => {
+ext.tabs.onRemoved.addListener(async () => {
   await syncTabsAndHistory(false);
 });
 
-chrome.windows.onFocusChanged.addListener(async () => {
+ext.windows.onFocusChanged.addListener(async () => {
   await reportCurrentActivity();
   await sendHeartbeatAndPollCommands();
 });
 
-chrome.idle.onStateChanged.addListener(async () => {
-  await reportCurrentActivity();
-});
-
-chrome.history.onVisited.addListener(async (item) => {
-  const domain = extractDomain(item.url);
-  if (!domain || !item.url) return;
-  await bridgeFetch('/api/extension/history-visit', {
-    method: 'POST',
-    body: JSON.stringify({
-      id: item.id,
-      title: (item.title ?? item.url).trim(),
-      url: item.url,
-      domain,
-      visitCount: item.visitCount ?? 1,
-      lastVisitTime: item.lastVisitTime ?? Date.now(),
-    }),
+if (ext.idle?.onStateChanged) {
+  ext.idle.onStateChanged.addListener(async () => {
+    await reportCurrentActivity();
   });
-});
+}
 
 // ==================== Content Script & Popup Messaging ====================
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
       switch (message?.type) {
@@ -852,7 +903,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
           if (message.closeTab && typeof sender.tab?.id === 'number') {
             try {
-              await chrome.tabs.remove(sender.tab.id);
+              await ext.tabs.remove(sender.tab.id);
             } catch {
               // Ignore if last tab
             }
@@ -871,15 +922,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         case 'GET_POPUP_STATE': {
           await sendHeartbeatAndPollCommands();
-          const stored = await chrome.storage.local.get(STORAGE_CONNECTED_KEY);
+          const stored = await ext.storage.local.get(STORAGE_CONNECTED_KEY);
           const connected = Boolean(stored[STORAGE_CONNECTED_KEY]);
-          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          const [activeTab] = await ext.tabs.query({ active: true, currentWindow: true });
           const blockStatus = await getBlockStatusForUrl(activeTab?.url);
           const blocklist = await getBlocklistConfig();
           const calmPlatform = detectCalmPlatform(blockStatus.domain);
+          const browserName = detectBrowserName();
+          const historyGranted = await hasHistoryPermission();
+          const historySupported =
+            browserName !== 'Safari' &&
+            (isHistoryApiSupported() || Boolean(ext.permissions?.request));
           sendResponse({
             ok: true,
             connected,
+            browserName,
+            historySupported,
+            historyGranted,
             tab: activeTab
               ? {
                   title: activeTab.title ?? '',
@@ -893,6 +952,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             calmPlatform,
             calmPlatformEnabled: calmPlatform ? Boolean(blocklist.calmMode[calmPlatform]) : false,
           });
+          return;
+        }
+        case 'HISTORY_PERMISSION_GRANTED': {
+          await attachHistoryListenerIfGranted();
+          await syncTabsAndHistory(true);
+          await collectAndSendOnboardingData();
+          sendResponse({ ok: true });
           return;
         }
         case 'TOGGLE_BLOCK_DOMAIN': {
@@ -946,32 +1012,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             body: JSON.stringify(nextConfig),
           });
           sendResponse({ ok: true, enabled: nextEnabled });
-          return;
-        }
-        case 'CHECK_LINKEDIN_SCRAPE_NEEDED': {
-          const sess = await chrome.storage.session.get(STORAGE_LINKEDIN_TAB_KEY);
-          const targetTabId = sess[STORAGE_LINKEDIN_TAB_KEY] as number | undefined;
-          const shouldScrape = typeof targetTabId === 'number' && sender.tab?.id === targetTabId;
-          sendResponse({ ok: true, shouldScrape });
-          return;
-        }
-        case 'LINKEDIN_PROFILE_SCRAPED': {
-          const profile = message.profile as LinkedInProfileData;
-          await bridgeFetch('/api/extension/linkedin-profile', {
-            method: 'POST',
-            body: JSON.stringify(profile),
-          });
-          const sess = await chrome.storage.session.get(STORAGE_LINKEDIN_TAB_KEY);
-          const targetTabId = sess[STORAGE_LINKEDIN_TAB_KEY] as number | undefined;
-          if (typeof targetTabId === 'number' && sender.tab?.id === targetTabId) {
-            await chrome.storage.session.remove(STORAGE_LINKEDIN_TAB_KEY);
-            try {
-              await chrome.tabs.remove(targetTabId);
-            } catch {
-              // Ignore
-            }
-          }
-          sendResponse({ ok: true });
           return;
         }
         default:

@@ -3,7 +3,7 @@
   "name": "Helm — Focus & Productivity Companion",
   "short_name": "Helm",
   "version": "1.0.0",
-  "description": "Search browser tabs & history from Helm, save pages as tasks, auto-close OAuth tabs, and stay focused with Captain Pip.",
+  "description": "Block distracting websites, save pages as focus tasks, and switch open tabs with your Helm desktop workspace.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -11,7 +11,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Add to Helm",
+    "default_title": "Helm Focus Companion",
     "default_icon": {
       "16": "icons/icon-16.png",
       "48": "icons/icon-48.png",
@@ -19,33 +19,25 @@
     }
   },
   "background": {
-    "service_worker": "background.js",
-    "type": "module"
+    "service_worker": "background.js"
   },
   "permissions": [
     "tabs",
-    "history",
     "storage",
     "alarms",
-    "activeTab",
-    "scripting",
     "idle"
   ],
+  "optional_permissions": [
+    "history"
+  ],
   "host_permissions": [
-    "http://127.0.0.1:13793/*",
-    "https://www.linkedin.com/*",
-    "<all_urls>"
+    "http://127.0.0.1:13793/*"
   ],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content/blocker.js"],
       "run_at": "document_start"
-    },
-    {
-      "matches": ["https://www.linkedin.com/in/*"],
-      "js": ["content/linkedin.js"],
-      "run_at": "document_idle"
     }
   ],
   "commands": {
@@ -54,7 +46,7 @@
         "default": "Alt+Shift+H",
         "mac": "Alt+Shift+H"
       },
-      "description": "Add current page as a Helm task"
+      "description": "Open Helm Focus Companion"
     }
   }
 }

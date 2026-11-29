@@ -1,0 +1,4 @@
+
+> helm-extension@1.0.0 typecheck /Users/charlesdouglas-osborn/Projects/Helm/apps/extension
+> tsc --noEmit
+

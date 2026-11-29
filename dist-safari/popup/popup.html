@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Helm Focus Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="Helm" class="brand-icon" width="22" height="22" />
+        <span class="brand-name">Helm</span>
+      </div>
+      <div id="connection-pill" class="status-pill disconnected">
+        <span class="dot"></span>
+        <span id="connection-label">Checking…</span>
+      </div>
+    </header>
+
+    <form id="task-form" class="form">
+      <div class="field">
+        <label for="task-input" class="label">Save page as a focus task</label>
+        <input
+          id="task-input"
+          type="text"
+          class="input"
+          placeholder="Task title (~30m @today !high)"
+          autocomplete="off"
+          required
+        />
+        <div id="parsed-tokens" class="tokens"></div>
+      </div>
+
+      <div id="page-chip" class="page-chip hidden">
+        <span id="page-domain" class="page-domain"></span>
+        <span id="page-url" class="page-url"></span>
+      </div>
+
+      <div class="controls-row">
+        <div class="segmented" role="group" aria-label="Task bucket">
+          <button type="button" class="seg-btn active" data-bucket="today">Today</button>
+          <button type="button" class="seg-btn" data-bucket="tomorrow">Tomorrow</button>
+          <button type="button" class="seg-btn" data-bucket="backlog">Backlog</button>
+        </div>
+      </div>
+
+      <div class="controls-row two-col">
+        <div class="segmented compact" role="group" aria-label="Duration">
+          <button type="button" class="dur-btn" data-duration="15">15m</button>
+          <button type="button" class="dur-btn active" data-duration="30">30m</button>
+          <button type="button" class="dur-btn" data-duration="45">45m</button>
+          <button type="button" class="dur-btn" data-duration="60">1h</button>
+        </div>
+        <div class="segmented compact" role="group" aria-label="Priority">
+          <button type="button" class="pri-btn" data-priority="low">Low</button>
+          <button type="button" class="pri-btn active" data-priority="medium">Med</button>
+          <button type="button" class="pri-btn" data-priority="high">High</button>
+        </div>
+      </div>
+
+      <button id="submit-btn" type="submit" class="btn-primary">
+        Add to Helm
+      </button>
+
+      <div id="feedback" class="feedback hidden" role="status"></div>
+    </form>
+
+    <div id="history-optin-row" class="optin-row hidden">
+      <span class="optin-text">Optional: search recent history from Helm</span>
+      <button id="enable-history-btn" type="button" class="btn-optin">
+        Enable
+      </button>
+    </div>
+
+    <footer class="footer">
+      <button id="toggle-calm-btn" type="button" class="btn-footer hidden">
+        Calm Mode
+      </button>
+      <button id="toggle-block-btn" type="button" class="btn-footer hidden">
+        Block this site
+      </button>
+      <button id="open-helm-btn" type="button" class="btn-footer">
+        Open Helm
+      </button>
+    </footer>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

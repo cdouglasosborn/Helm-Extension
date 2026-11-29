@@ -3,14 +3,20 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Helm Browser Companion — Tab & history search, OAuth tab auto-close, activity & procrastination awareness, Sad Pip site blocker, LinkedIn context, and rapid task capture for Helm.",
+  "description": "Helm Focus & Productivity Companion — Cross-browser MV3 extension for Chrome, Edge, Brave, Arc, Opera, Vivaldi, Firefox, and Safari.",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
     "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "zip": "npm run build && cd dist && zip -r ../helm-extension.zip ."
+    "zip": "npm run build && rm -f helm-extension-chromium.zip && (cd dist && zip -r ../helm-extension-chromium.zip . -x '*.map' -x '.DS_Store')",
+    "zip:firefox": "npm run build && rm -f helm-extension-firefox.zip && (cd dist-firefox && zip -r ../helm-extension-firefox.zip . -x '*.map' -x '.DS_Store')",
+    "zip:all": "npm run zip && npm run zip:firefox"
+  },
+  "dependencies": {
+    "@helm/core": "workspace:*"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.312",

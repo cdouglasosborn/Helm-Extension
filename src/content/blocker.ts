@@ -8,6 +8,9 @@
  *  4. Access fully with no restrictions
  */
 
+import { getExtensionApi } from '../shared/browserApi';
+
+const ext = getExtensionApi();
 const OVERLAY_HOST_ID = 'helm-procrastination-blocker-host';
 const BANNER_HOST_ID = 'helm-procrastination-banner-host';
 const DIM_STYLE_ID = 'helm-dim-bw-style';
@@ -228,7 +231,7 @@ function showFloatingPill(
   `;
 
   shadow.getElementById('helm-pill-open-btn')?.addEventListener('click', async () => {
-    await chrome.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
+    await ext.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
   });
 
   document.documentElement.appendChild(host);
@@ -508,7 +511,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
   }
 
   shadow.getElementById('btn-load-helm')?.addEventListener('click', async () => {
-    await chrome.runtime.sendMessage({
+    await ext.runtime.sendMessage({
       type: 'FOCUS_HELM',
       closeTab: true,
       fromBlocker: true,
@@ -522,7 +525,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
 
   shadow.getElementById('btn-two-min')?.addEventListener('click', async () => {
     if (budgetExhausted) return;
-    const res = await chrome.runtime.sendMessage({
+    const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
       mode: 'two_min',
@@ -534,7 +537,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
   });
 
   shadow.getElementById('btn-dim-bw')?.addEventListener('click', async () => {
-    const res = await chrome.runtime.sendMessage({
+    const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
       mode: 'dim',
@@ -546,7 +549,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
   });
 
   const grantUnrestricted = async () => {
-    const res = await chrome.runtime.sendMessage({
+    const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
       mode: 'unrestricted',
@@ -588,7 +591,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
 
 async function evaluateBlockStatus(): Promise<void> {
   try {
-    const res = (await chrome.runtime.sendMessage({
+    const res = (await ext.runtime.sendMessage({
       type: 'GET_BLOCK_STATUS',
       url: window.location.href,
     })) as BlockStatusResponse | undefined;
@@ -620,7 +623,7 @@ async function evaluateBlockStatus(): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message) => {
+ext.runtime.onMessage.addListener((message) => {
   if (message?.type === 'BLOCKLIST_UPDATED' || message?.type === 'RECHECK_BLOCK_STATUS') {
     void evaluateBlockStatus();
   }
