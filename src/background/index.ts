@@ -28,6 +28,17 @@ import {
   type CalmPlatform,
 } from '../shared/calmMode';
 import {
+  STORAGE_DATA_CONSENT_KEY,
+  canCollectActiveTabActivity,
+  canCollectHistoryAndOnboarding,
+  canCollectTabsIndex,
+  createDeclinedConsent,
+  createGrantedConsent,
+  hasAffirmativeConsent,
+  normalizeConsentState,
+  type DataCollectionConsentState,
+} from '../shared/consent';
+import {
   HELM_BRIDGE_BASE_URL,
   type ActiveBrowserActivity,
   type BrowserHistoryEntry,
@@ -74,6 +85,21 @@ interface ActiveTrackingTick {
 }
 
 let historyListenerAttached = false;
+
+async function getDataConsent(): Promise<DataCollectionConsentState> {
+  try {
+    const stored = await ext.storage.local.get(STORAGE_DATA_CONSENT_KEY);
+    return normalizeConsentState(stored[STORAGE_DATA_CONSENT_KEY]);
+  } catch {
+    return normalizeConsentState(null);
+  }
+}
+
+async function saveDataConsent(consent: DataCollectionConsentState): Promise<DataCollectionConsentState> {
+  const normalized = normalizeConsentState(consent);
+  await ext.storage.local.set({ [STORAGE_DATA_CONSENT_KEY]: normalized });
+  return normalized;
+}
 
 async function getActiveTracking(): Promise<ActiveTrackingTick> {
   const session = getSessionStorage();
@@ -147,6 +173,8 @@ async function addDailyBudgetSeconds(deltaSeconds: number): Promise<DailyBudgetU
 }
 
 async function recordUsageDelta(delta: DomainUsageDelta): Promise<void> {
+  const consent = await getDataConsent();
+  if (!canCollectActiveTabActivity(consent)) return;
   const stored = await ext.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
   const buffer = (stored[STORAGE_USAGE_BUFFER_KEY] as Record<string, DomainUsageDelta> | undefined) ?? {};
   const existing = buffer[delta.domain] ?? {
@@ -165,6 +193,8 @@ async function recordUsageDelta(delta: DomainUsageDelta): Promise<void> {
 }
 
 async function flushUsageBuffer(): Promise<void> {
+  const consent = await getDataConsent();
+  if (!canCollectActiveTabActivity(consent)) return;
   const stored = await ext.storage.local.get(STORAGE_USAGE_BUFFER_KEY);
   const buffer = (stored[STORAGE_USAGE_BUFFER_KEY] as Record<string, DomainUsageDelta> | undefined) ?? {};
   const entries = Object.values(buffer).filter(
@@ -480,6 +510,9 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<{
 
 async function reportCurrentActivity(): Promise<void> {
   try {
+    const consent = await getDataConsent();
+    if (!canCollectActiveTabActivity(consent)) return;
+
     const now = Date.now();
     const idleState = await queryIdleStateSafe(60);
     const lastFocused = await ext.windows.getLastFocused({ populate: true });
@@ -549,6 +582,9 @@ async function reportCurrentActivity(): Promise<void> {
 }
 
 async function syncTabsAndHistory(includeHistory = false): Promise<void> {
+  const consent = await getDataConsent();
+  if (!canCollectTabsIndex(consent)) return;
+
   const rawTabs = await ext.tabs.query({});
   const tabs: BrowserTabEntry[] = rawTabs
     .filter((t): t is chrome.tabs.Tab & { id: number; url: string } => typeof t.id === 'number' && typeof t.url === 'string' && /^https?:\/\//i.test(t.url))
@@ -565,7 +601,7 @@ async function syncTabsAndHistory(includeHistory = false): Promise<void> {
     }));
 
   let history: BrowserHistoryEntry[] | undefined;
-  if (includeHistory && (await hasHistoryPermission())) {
+  if (includeHistory && canCollectHistoryAndOnboarding(consent) && (await hasHistoryPermission())) {
     try {
       const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
       const rawHistory = await ext.history.search({
@@ -600,7 +636,8 @@ async function syncTabsAndHistory(includeHistory = false): Promise<void> {
 }
 
 async function collectAndSendOnboardingData(): Promise<void> {
-  if (!(await hasHistoryPermission())) {
+  const consent = await getDataConsent();
+  if (!canCollectHistoryAndOnboarding(consent) || !(await hasHistoryPermission())) {
     return;
   }
   try {
@@ -734,38 +771,67 @@ async function ensureAlarms(): Promise<void> {
   await createRepeatingAlarmSafe(ALARM_USAGE_FLUSH, 1);
 }
 
+const handleHistoryVisited = async (item: chrome.history.HistoryItem): Promise<void> => {
+  const consent = await getDataConsent();
+  if (!canCollectHistoryAndOnboarding(consent)) return;
+
+  const domain = extractDomain(item.url);
+  if (!domain || !item.url) return;
+  await bridgeFetch('/api/extension/history-visit', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: item.id,
+      title: (item.title ?? item.url).trim(),
+      url: item.url,
+      domain,
+      visitCount: item.visitCount ?? 1,
+      lastVisitTime: item.lastVisitTime ?? Date.now(),
+    }),
+  });
+};
+
 async function attachHistoryListenerIfGranted(): Promise<void> {
   if (historyListenerAttached) return;
+  const consent = await getDataConsent();
+  if (!canCollectHistoryAndOnboarding(consent)) return;
   if (!(await hasHistoryPermission())) return;
   if (!ext.history?.onVisited) return;
 
   historyListenerAttached = true;
-  ext.history.onVisited.addListener(async (item) => {
-    const domain = extractDomain(item.url);
-    if (!domain || !item.url) return;
-    await bridgeFetch('/api/extension/history-visit', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: item.id,
-        title: (item.title ?? item.url).trim(),
-        url: item.url,
-        domain,
-        visitCount: item.visitCount ?? 1,
-        lastVisitTime: item.lastVisitTime ?? Date.now(),
-      }),
-    });
-  });
+  ext.history.onVisited.addListener(handleHistoryVisited);
+}
+
+function detachHistoryListener(): void {
+  if (!historyListenerAttached) return;
+  try {
+    ext.history?.onVisited?.removeListener?.(handleHistoryVisited);
+  } catch {
+    // Ignore if history API is unavailable
+  }
+  historyListenerAttached = false;
 }
 
 // ==================== Lifecycle & Event Listeners ====================
 
-ext.runtime.onInstalled.addListener(async () => {
+ext.runtime.onInstalled.addListener(async (details) => {
   await ensureAlarms();
-  await attachHistoryListenerIfGranted();
+  const consent = await getDataConsent();
   await sendHeartbeatAndPollCommands();
-  await syncTabsAndHistory(true);
-  await collectAndSendOnboardingData();
-  await reportCurrentActivity();
+
+  if (hasAffirmativeConsent(consent)) {
+    await attachHistoryListenerIfGranted();
+    await syncTabsAndHistory(true);
+    await collectAndSendOnboardingData();
+    await reportCurrentActivity();
+  } else if (details?.reason === 'install' && consent.status === 'undecided') {
+    if (ext.runtime?.getURL && ext.tabs?.create) {
+      try {
+        await ext.tabs.create({ url: ext.runtime.getURL('popup/popup.html?onboarding=1') });
+      } catch {
+        // Ignore if browser restricts tab creation on install
+      }
+    }
+  }
 });
 
 ext.runtime.onStartup.addListener(async () => {
@@ -782,9 +848,30 @@ void attachHistoryListenerIfGranted();
 if (ext.permissions?.onAdded) {
   ext.permissions.onAdded.addListener(async (added) => {
     if (added.permissions?.includes('history')) {
+      const consent = await getDataConsent();
+      if (!canCollectHistoryAndOnboarding(consent)) return;
       await attachHistoryListenerIfGranted();
       await syncTabsAndHistory(true);
       await collectAndSendOnboardingData();
+    }
+  });
+}
+
+if (ext.permissions?.onRemoved) {
+  ext.permissions.onRemoved.addListener(async (removed) => {
+    if (removed.permissions?.includes('history')) {
+      detachHistoryListener();
+      const consent = await getDataConsent();
+      if (consent.status === 'granted' && consent.scopes.historyAndOnboarding) {
+        await saveDataConsent({
+          ...consent,
+          updatedAt: Date.now(),
+          scopes: {
+            ...consent.scopes,
+            historyAndOnboarding: false,
+          },
+        });
+      }
     }
   });
 }
@@ -892,14 +979,18 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         case 'FOCUS_HELM': {
           const fromBlocker = Boolean(message.fromBlocker);
-          const domain = extractDomain(message.url ?? sender.tab?.url);
-          if (fromBlocker && domain) {
+          const consent = await getDataConsent();
+          const allowActivityTelemetry = canCollectActiveTabActivity(consent);
+          const domain = allowActivityTelemetry
+            ? extractDomain(message.url ?? sender.tab?.url)
+            : null;
+          if (fromBlocker && domain && allowActivityTelemetry) {
             await recordUsageDelta({ domain, activeSeconds: 0, returnedToHelmCount: 1 });
             await flushUsageBuffer();
           }
           const res = await bridgeFetch('/api/extension/focus-helm', {
             method: 'POST',
-            body: JSON.stringify({ fromBlocker, domain }),
+            body: JSON.stringify(allowActivityTelemetry ? { fromBlocker, domain } : { fromBlocker }),
           });
           if (message.closeTab && typeof sender.tab?.id === 'number') {
             try {
@@ -920,10 +1011,74 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: res.ok, data: res.data });
           return;
         }
+        case 'GET_DATA_CONSENT': {
+          const consent = await getDataConsent();
+          const browserName = detectBrowserName();
+          const historyGranted = await hasHistoryPermission();
+          const historySupported =
+            browserName !== 'Safari' &&
+            (isHistoryApiSupported() || Boolean(ext.permissions?.request));
+          sendResponse({
+            ok: true,
+            consent,
+            historySupported,
+            historyGranted,
+          });
+          return;
+        }
+        case 'SET_DATA_CONSENT': {
+          const decision = message.decision as unknown;
+          if (decision === 'granted') {
+            const historyPerm = await hasHistoryPermission();
+            const includeHistory = Boolean(message.includeHistory) && historyPerm;
+            const consent = await saveDataConsent(
+              createGrantedConsent(Date.now(), { includeHistory }),
+            );
+            await attachHistoryListenerIfGranted();
+            await syncTabsAndHistory(true);
+            if (includeHistory) {
+              await collectAndSendOnboardingData();
+            }
+            await reportCurrentActivity();
+            sendResponse({ ok: true, consent, historyGranted: historyPerm });
+            return;
+          }
+          if (decision === 'declined') {
+            const consent = await saveDataConsent(createDeclinedConsent(Date.now()));
+            detachHistoryListener();
+            await ext.storage.local.set({ [STORAGE_USAGE_BUFFER_KEY]: {} });
+            await saveActiveTracking({
+              domain: null,
+              isBlockedTarget: false,
+              lastTickMs: Date.now(),
+            });
+            try {
+              await ext.action.setBadgeText({ text: '' });
+            } catch {
+              // Ignore if action badge API is unavailable
+            }
+            if (ext.permissions?.remove && (await hasHistoryPermission())) {
+              try {
+                await ext.permissions.remove({ permissions: ['history'] });
+              } catch {
+                // Ignore if optional permission removal is unsupported
+              }
+            }
+            sendResponse({
+              ok: true,
+              consent,
+              historyGranted: await hasHistoryPermission(),
+            });
+            return;
+          }
+          sendResponse({ ok: false, error: 'Invalid consent decision' });
+          return;
+        }
         case 'GET_POPUP_STATE': {
           await sendHeartbeatAndPollCommands();
           const stored = await ext.storage.local.get(STORAGE_CONNECTED_KEY);
           const connected = Boolean(stored[STORAGE_CONNECTED_KEY]);
+          const consent = await getDataConsent();
           const [activeTab] = await ext.tabs.query({ active: true, currentWindow: true });
           const blockStatus = await getBlockStatusForUrl(activeTab?.url);
           const blocklist = await getBlocklistConfig();
@@ -936,6 +1091,7 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({
             ok: true,
             connected,
+            consent,
             browserName,
             historySupported,
             historyGranted,
@@ -955,10 +1111,30 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         case 'HISTORY_PERMISSION_GRANTED': {
-          await attachHistoryListenerIfGranted();
-          await syncTabsAndHistory(true);
-          await collectAndSendOnboardingData();
-          sendResponse({ ok: true });
+          const consent = await getDataConsent();
+          if (!hasAffirmativeConsent(consent)) {
+            sendResponse({
+              ok: false,
+              error: 'Affirmative consent is required before enabling history sync.',
+            });
+            return;
+          }
+          const historyPerm = await hasHistoryPermission();
+          let updatedConsent = consent;
+          if (historyPerm) {
+            updatedConsent = await saveDataConsent({
+              ...consent,
+              updatedAt: Date.now(),
+              scopes: {
+                ...consent.scopes,
+                historyAndOnboarding: true,
+              },
+            });
+            await attachHistoryListenerIfGranted();
+            await syncTabsAndHistory(true);
+            await collectAndSendOnboardingData();
+          }
+          sendResponse({ ok: true, consent: updatedConsent });
           return;
         }
         case 'TOGGLE_BLOCK_DOMAIN': {

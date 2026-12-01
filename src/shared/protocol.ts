@@ -129,3 +129,9 @@ export interface SiteAccessOverride {
   mode: 'two_min' | 'dim' | 'unrestricted';
   expiresAt: number;
 }
+
+export type {
+  DataCollectionConsentScopes,
+  DataCollectionConsentState,
+  DataCollectionConsentStatus,
+} from './consent';
