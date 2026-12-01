@@ -1,6 +1,6 @@
 # Chrome Web Store Listing & Submission Guide — Helm Extension
 
-> **Last Updated:** 2026-11-29  
+> **Last Updated:** 2026-12-01  
 > **Current Version:** 1.0.0  
 > **Build Artifact for CWS & Edge:** `helm-extension-chromium.zip` (generated via `npm run zip`)
 
@@ -46,7 +46,7 @@ HOW TO USE
 4. (Optional) Click "Enable" next to History Search in the popup if you want Helm to search your recent browsing history locally.
 
 PRIVACY
-Your browsing data stays on your device. This extension communicates only with your local Helm desktop application on your own computer — never with external third-party servers, advertisers, or analytics providers. Browser history access is strictly opt-in and off by default.
+Your browsing data stays on your device. This extension communicates only with your local Helm desktop application on your own computer — never with external third-party servers, advertisers, or analytics providers. Browser history access is strictly opt-in and off by default. Raw browsing history and open tabs are never uploaded to the cloud; saved tasks and daily per-domain focus stats only sync across your own devices if you explicitly enable encrypted Cloud Sync in Helm Desktop. Read the full policy at https://www.helmplanner.com/privacy.html.
 
 PERMISSIONS EXPLAINED
 • Tabs & Windows — Lets you switch to open tabs from Helm and detects when you visit a site on your personal blocklist.
@@ -54,7 +54,7 @@ PERMISSIONS EXPLAINED
 • History (Optional) — Disabled by default. Only requested if you click "Enable" in the popup to search recent pages from Helm.
 
 SUPPORT
-Questions, feedback, or bug reports? Contact support@helmapp.com or visit https://helmapp.com/support.
+Questions, feedback, or bug reports? Contact support@helmplanner.com or visit https://www.helmplanner.com.
 
 Version 1.0.0 — Initial release with distraction guard, Calm Mode, standalone blocking, quick task capture, and optional local history search.
 ```
@@ -70,8 +70,8 @@ English
 ```
 
 ### Official URLs `[RECOMMENDED]`
-- **Homepage URL:** `https://helmapp.com` *(replace with your live URL)*
-- **Support URL:** `https://helmapp.com/support` *(or your GitHub Issues / support email)*
+- **Homepage URL:** `https://www.helmplanner.com`
+- **Support URL:** `https://www.helmplanner.com` *(and support email: `support@helmplanner.com`)*
 
 ---
 
@@ -134,8 +134,8 @@ Guards distracting websites and connects your browser tabs to your local Helm fo
 | Authentication information | ☐ **Unchecked** | Not collected (never reads cookies, passwords, or auth tokens). |
 | Personal communications | ☐ **Unchecked** | Not collected. |
 | Location | ☐ **Unchecked** | Not collected. |
-| **Web history** | ☑ **CHECKED** | Reads open tab URLs/titles (and, only if the user opts into the optional `history` permission, recent visit history) strictly locally to power tab/history search and distraction blocking with the user's local Helm desktop app. Never sent to external servers. |
-| **User activity** | ☑ **CHECKED** | Tracks active time spent on domains (while the browser is focused and not idle) and blocker interactions (blocked attempts / returns to Helm) locally for daily distraction budgets and local focus summaries in Helm. |
+| **Web history** | ☑ **CHECKED** | Reads open tab URLs/titles (and, only if the user opts into the optional `history` permission, up to 90 days of local visit history) strictly over localhost (`127.0.0.1:13793`) to power tab/history search and distraction blocking in the user's local Helm Desktop SQLite workspace. Raw history and open tab lists never reach `www.helmplanner.com` or external servers. |
+| **User activity** | ☑ **CHECKED** | Tracks active time spent on domains (while the browser is focused and not idle) and Browser Guard detour telemetry (blocked attempts / returns to Helm) over localhost (`127.0.0.1:13793`) to the local Helm Desktop SQLite workspace. Aggregated daily per-domain telemetry reaches `www.helmplanner.com` only if the user explicitly signs in and enables AES-256-GCM Encrypted Cloud Sync V3. |
 | Website content | ☐ **Unchecked** | Content script only injects the blocker UI / Calm Mode CSS and never scrapes or reads page DOM content. |
 
 ### Data Use Certifications `[REQUIRED]`
@@ -145,12 +145,12 @@ Check **all three** boxes:
 - ☑ **I do not use or transfer user data to determine creditworthiness or for lending purposes**
 
 ### Privacy Policy URL `[REQUIRED]`
-> Must be a live, publicly accessible URL (no login wall, no 404). Host the included [`PRIVACY.md`](./PRIVACY.md) on your website (e.g., `https://helmapp.com/privacy/extension`) or GitHub Pages.
+> Must be a live, publicly accessible URL (no login wall, no 404). Published in `Helm Website/public/privacy.html` and linked from the `www.helmplanner.com` homepage footer (both `/privacy.html` and `/privacy/extension` serve the policy without login).
 
 ```text
-https://helmapp.com/privacy/extension
+https://www.helmplanner.com/privacy.html
 ```
-*(Update to your live URL before submitting and verify it returns HTTP 200 in an incognito window.)*
+*(Alternative route that also serves the same policy with HTTP 200: `https://www.helmplanner.com/privacy/extension`.)*
 
 ---
 
