@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as esbuild from 'esbuild';
+import {
+  buildManifestForTarget,
+  validateBaseManifest,
+} from './manifestPolicy.mjs';
 
 const ROOT = process.cwd();
 const PUBLIC = path.join(ROOT, 'public');
@@ -15,36 +19,17 @@ const BROWSER_OUT_DIRS = {
   safari: path.join(ROOT, 'dist-safari'),
 };
 
-function buildManifestForTarget(baseManifest, target) {
-  const manifest = structuredClone(baseManifest);
-
-  if (buildEnv === 'dev') {
-    manifest.name = `${manifest.name} (Dev)`;
-  } else if (buildEnv === 'staging') {
-    manifest.name = `${manifest.name} (Staging)`;
-  }
-
-  if (target === 'firefox') {
-    manifest.background = {
-      scripts: ['background.js'],
-    };
-    manifest.browser_specific_settings = {
-      gecko: {
-        id: 'helm-companion@helmapp.com',
-        strict_min_version: '115.0',
-      },
-    };
-  } else if (target === 'safari') {
-    // Safari Web Extensions do not support the chrome.history API
-    if (Array.isArray(manifest.optional_permissions)) {
-      manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== 'history');
-      if (manifest.optional_permissions.length === 0) {
-        delete manifest.optional_permissions;
-      }
+function verifyManifestIconFiles(outDir, manifest) {
+  const iconPaths = new Set([
+    ...Object.values(manifest.icons ?? {}),
+    ...Object.values(manifest.action?.default_icon ?? {}),
+  ]);
+  for (const relPath of iconPaths) {
+    const absPath = path.join(outDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`Missing icon file referenced by manifest.json: ${relPath}`);
     }
   }
-
-  return manifest;
 }
 
 function copyStaticAssets(outDir, target) {
@@ -54,7 +39,8 @@ function copyStaticAssets(outDir, target) {
   fs.mkdirSync(path.join(outDir, 'popup'), { recursive: true });
 
   const baseManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC, 'manifest.json'), 'utf8'));
-  const targetManifest = buildManifestForTarget(baseManifest, target);
+  validateBaseManifest(baseManifest);
+  const targetManifest = buildManifestForTarget(baseManifest, target, buildEnv);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(targetManifest, null, 2) + '\n');
 
   const iconPrefix =
@@ -68,6 +54,7 @@ function copyStaticAssets(outDir, target) {
       fs.copyFileSync(srcIcon, path.join(outDir, 'icons', `icon-${size}.png`));
     }
   }
+  verifyManifestIconFiles(outDir, targetManifest);
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.html'), path.join(outDir, 'popup/popup.html'));
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup/popup.css'));
 }
