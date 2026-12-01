@@ -9,6 +9,12 @@
  */
 
 import { getExtensionApi } from '../shared/browserApi';
+import {
+  BREATHING_GATE_DURATION_MS,
+  computeBreathingGateSnapshot,
+  computeSadPipActionState,
+  detectPrefersReducedMotion,
+} from '../shared/breathingGate';
 
 const ext = getExtensionApi();
 const OVERLAY_HOST_ID = 'helm-procrastination-blocker-host';
@@ -18,6 +24,7 @@ const CALM_STYLE_ID = 'helm-calm-mode-style';
 
 let countdownTimer: number | null = null;
 let lockdownTimer: number | null = null;
+let breathingGateTimer: number | null = null;
 
 interface BlockStatusResponse {
   ok: boolean;
@@ -37,6 +44,9 @@ interface BlockStatusResponse {
   calmModeCss?: string | null;
   calmPlatform?: string | null;
   isBlockedShortRoute?: boolean;
+  desktopConnected?: boolean;
+  focusActive?: boolean;
+  focusTitle?: string | null;
 }
 
 function setCalmModeCss(css: string | null | undefined): void {
@@ -118,6 +128,10 @@ function removeOverlay(): void {
   if (lockdownTimer !== null) {
     window.clearInterval(lockdownTimer);
     lockdownTimer = null;
+  }
+  if (breathingGateTimer !== null) {
+    window.clearInterval(breathingGateTimer);
+    breathingGateTimer = null;
   }
   const existing = document.getElementById(OVERLAY_HOST_ID);
   if (existing) existing.remove();
@@ -253,7 +267,25 @@ function formatDurationMs(ms: number): string {
 }
 
 function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
-  if (document.getElementById(OVERLAY_HOST_ID)) return;
+  const existingHost = document.getElementById(OVERLAY_HOST_ID);
+  if (existingHost?.shadowRoot) {
+    const stuckBtn = existingHost.shadowRoot.getElementById('btn-stuck') as HTMLButtonElement | null;
+    if (stuckBtn) {
+      stuckBtn.hidden = !Boolean(status.desktopConnected);
+    }
+    const unrestrictedBtn = existingHost.shadowRoot.getElementById(
+      'btn-unrestricted',
+    ) as HTMLButtonElement | null;
+    const challengeBox = existingHost.shadowRoot.getElementById('helm-challenge-box');
+    const hideUnrestricted = Boolean(status.focusActive);
+    if (unrestrictedBtn) {
+      unrestrictedBtn.hidden = hideUnrestricted;
+    }
+    if (challengeBox && hideUnrestricted) {
+      challengeBox.classList.remove('open');
+    }
+    return;
+  }
   removeBanner();
   setDimMode(false);
 
@@ -263,6 +295,20 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     status.challengePhrase || 'I am choosing this detour over my planned focus block.';
   const budgetExhausted = Boolean(status.budgetExhausted && status.dailyBudgetMinutes);
   const isShortsGuard = Boolean(status.isBlockedShortRoute && !status.shouldBlock);
+  const desktopConnected = Boolean(status.desktopConnected);
+  const focusActive = Boolean(status.focusActive);
+  const reducedMotion = detectPrefersReducedMotion();
+
+  let gateLocked = !lockdownActive && !isShortsGuard;
+  const initialGate = computeBreathingGateSnapshot(0, reducedMotion, BREATHING_GATE_DURATION_MS);
+  const initialActions = computeSadPipActionState({
+    lockdownActive,
+    isShortsGuard,
+    budgetExhausted,
+    focusActive,
+    desktopConnected,
+    gateLocked,
+  });
 
   const safeDomain = domain.replace(/</g, '&lt;');
   const eyebrowText = lockdownActive
@@ -297,6 +343,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
   shadow.innerHTML = `
     <style>
       :host { all: initial; }
+      [hidden] { display: none !important; }
       .backdrop {
         position: fixed;
         inset: 0;
@@ -315,14 +362,17 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         background: rgba(24, 24, 27, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.12);
         border-radius: 28px;
-        padding: 36px 32px 30px;
+        padding: 34px 32px 28px;
         text-align: center;
         box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
       }
-      .pip-wrap { display: flex; justify-content: center; margin-bottom: 16px; }
+      .pip-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
       @media (prefers-reduced-motion: no-preference) {
         .pip-sad-svg { animation: pipSigh 3.2s ease-in-out infinite; }
         .pip-tear { animation: tearDrop 2.4s ease-in-out infinite; }
+        .breathing-ring {
+          animation: helmBreatheRing 5s ease-in-out 1 forwards;
+        }
         @keyframes pipSigh {
           0%, 100% { transform: translateY(0px) rotate(0deg); }
           50% { transform: translateY(4px) rotate(-1.5deg); }
@@ -330,6 +380,11 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         @keyframes tearDrop {
           0%, 100% { opacity: 0.35; transform: translateY(0px); }
           60% { opacity: 1; transform: translateY(2.5px); }
+        }
+        @keyframes helmBreatheRing {
+          0% { transform: scale(0.84); opacity: 0.65; }
+          50% { transform: scale(1.16); opacity: 1; }
+          100% { transform: scale(0.84); opacity: 0.65; }
         }
       }
       .eyebrow {
@@ -344,7 +399,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         margin-bottom: 12px;
       }
       h1 { margin: 0 0 10px; font-size: 25px; line-height: 1.2; font-weight: 800; color: #ffffff; }
-      p { margin: 0 0 22px; font-size: 14px; line-height: 1.55; color: #a1a1aa; }
+      p { margin: 0 0 20px; font-size: 14px; line-height: 1.55; color: #a1a1aa; }
       .domain { color: #e4e4e7; font-weight: 600; }
       .lockdown-pill {
         display: inline-flex;
@@ -369,27 +424,129 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         font-weight: 600;
         cursor: pointer;
         border: 1px solid transparent;
-        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+        transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 8px;
       }
-      button:active { transform: scale(0.985); }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      button:active:not(:disabled) { transform: scale(0.985); }
+      button:disabled { opacity: 0.42; cursor: not-allowed; }
       .btn-helm {
         background: linear-gradient(135deg, #7c3aed, #4f46e5);
         color: #ffffff;
         box-shadow: 0 8px 24px rgba(124, 58, 237, 0.38);
       }
       .btn-helm:hover { background: linear-gradient(135deg, #8b5cf6, #6366f1); }
+      .btn-stuck {
+        background: rgba(124, 58, 237, 0.14);
+        color: #ede9fe;
+        border-color: rgba(167, 139, 250, 0.4);
+      }
+      .btn-stuck:hover {
+        background: rgba(124, 58, 237, 0.24);
+        border-color: rgba(196, 181, 253, 0.55);
+      }
+      .breathing-gate {
+        margin-top: 4px;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(167, 139, 250, 0.22);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        text-align: left;
+        transition: opacity 0.2s ease, border-color 0.2s ease;
+      }
+      .breathing-gate.unlocked {
+        opacity: 0.72;
+        border-color: rgba(255, 255, 255, 0.08);
+      }
+      .breathing-ring-shell {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: 0 0 42px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .breathing-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: radial-gradient(circle, rgba(167, 139, 250, 0.35), rgba(124, 58, 237, 0.08));
+        border: 2px solid rgba(196, 181, 253, 0.85);
+        will-change: transform, opacity;
+      }
+      .breathing-ring-count {
+        position: relative;
+        font-size: 13px;
+        font-weight: 700;
+        color: #f5f3ff;
+        font-variant-numeric: tabular-nums;
+      }
+      .breathing-copy {
+        flex: 1;
+        min-width: 0;
+      }
+      .breathing-headline {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f4f4f5;
+        line-height: 1.3;
+      }
+      .breathing-cue {
+        margin-top: 2px;
+        font-size: 12px;
+        color: #c4b5fd;
+        font-variant-numeric: tabular-nums;
+      }
+      .breathing-linear-wrap {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .breathing-linear-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .breathing-linear-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+      .breathing-linear-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #a78bfa, #818cf8);
+        transform-origin: left center;
+        transform: scaleX(0);
+        will-change: transform;
+      }
+      .breathing-mode-ring .breathing-linear-wrap { display: none; }
+      .breathing-mode-linear .breathing-ring-shell,
+      .breathing-mode-linear .breathing-ring-copy { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .breathing-ring-shell,
+        .breathing-ring-copy { display: none !important; }
+        .breathing-mode-ring .breathing-linear-wrap { display: flex !important; }
+      }
       .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       .btn-secondary {
         background: rgba(255, 255, 255, 0.06);
         color: #f4f4f5;
         border-color: rgba(255, 255, 255, 0.12);
       }
-      .btn-secondary:hover { background: rgba(255, 255, 255, 0.11); }
+      .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.11); }
       .btn-ghost {
         background: transparent;
         color: #71717a;
@@ -397,7 +554,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         font-weight: 500;
         padding: 9px 12px;
       }
-      .btn-ghost:hover { color: #d4d4d8; }
+      .btn-ghost:hover:not(:disabled) { color: #d4d4d8; }
       .challenge-box {
         display: none;
         margin-top: 12px;
@@ -452,22 +609,63 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         }
         <div class="actions">
           <button type="button" class="btn-helm" id="btn-load-helm">
-            Load up Helm instead (+2m ROI)
+            Load Helm (+2m saved)
+          </button>
+          <button type="button" class="btn-stuck" id="btn-stuck"${initialActions.showStuckButton ? '' : ' hidden'}>
+            I'm stuck on my task
           </button>
           ${
-            !lockdownActive && !isShortsGuard
+            initialActions.showBypassSection
               ? `
+            <div
+              class="breathing-gate ${initialGate.visualMode === 'linear' ? 'breathing-mode-linear' : 'breathing-mode-ring'}"
+              id="helm-breathing-gate"
+              data-phase="${initialGate.phase}"
+              data-visual-mode="${initialGate.visualMode}"
+              role="status"
+              aria-live="polite"
+            >
+              ${
+                initialGate.visualMode === 'ring'
+                  ? `
+                <div class="breathing-ring-shell" aria-hidden="true">
+                  <div class="breathing-ring"></div>
+                  <span class="breathing-ring-count" id="helm-breathing-ring-count">${initialGate.remainingSeconds}</span>
+                </div>
+                <div class="breathing-copy breathing-ring-copy">
+                  <div class="breathing-headline" id="helm-breathing-headline">${initialGate.headline}</div>
+                  <div class="breathing-cue" id="helm-breathing-cue">${initialGate.cueText}</div>
+                </div>
+              `
+                  : ''
+              }
+              <div class="breathing-linear-wrap">
+                <div class="breathing-linear-header">
+                  <span class="breathing-headline" id="helm-breathing-linear-headline">${initialGate.headline}</span>
+                  <span class="breathing-cue" id="helm-breathing-linear-count">${initialGate.remainingSeconds}s</span>
+                </div>
+                <div class="breathing-linear-track" aria-hidden="true">
+                  <div class="breathing-linear-fill" id="helm-breathing-linear-fill"></div>
+                </div>
+              </div>
+            </div>
             <div class="btn-row">
               ${
                 !budgetExhausted
-                  ? `<button type="button" class="btn-secondary" id="btn-two-min">Access for 2 minutes</button>`
-                  : `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Allowance spent</button>`
+                  ? `<button type="button" class="btn-secondary" id="btn-two-min" disabled aria-disabled="true">Access for 2 minutes</button>`
+                  : `<button type="button" class="btn-secondary" id="btn-two-min" disabled aria-disabled="true">Allowance spent</button>`
               }
-              <button type="button" class="btn-secondary" id="btn-dim-bw">
+              <button type="button" class="btn-secondary" id="btn-dim-bw" disabled aria-disabled="true">
                 Dim black &amp; white
               </button>
             </div>
-            <button type="button" class="btn-ghost" id="btn-unrestricted">
+            <button
+              type="button"
+              class="btn-ghost"
+              id="btn-unrestricted"
+              disabled
+              aria-disabled="true"${initialActions.showUnrestrictedButton ? '' : ' hidden'}
+            >
               ${requireChallenge ? 'Unlock with focus challenge…' : 'Access fully with no restrictions'}
             </button>
           `
@@ -480,7 +678,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
           }
         </div>
         ${
-          requireChallenge
+          requireChallenge && initialActions.showBypassSection
             ? `
           <div class="challenge-box" id="helm-challenge-box">
             <div class="challenge-prompt">
@@ -510,11 +708,103 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     }, 1000);
   }
 
+  const twoMinBtn = shadow.getElementById('btn-two-min') as HTMLButtonElement | null;
+  const dimBwBtn = shadow.getElementById('btn-dim-bw') as HTMLButtonElement | null;
+  const unrestrictedBtn = shadow.getElementById('btn-unrestricted') as HTMLButtonElement | null;
+
+  if (gateLocked) {
+    const gateStartedAt = Date.now();
+    const gateEl = shadow.getElementById('helm-breathing-gate');
+    const ringCountEl = shadow.getElementById('helm-breathing-ring-count');
+    const headlineEl = shadow.getElementById('helm-breathing-headline');
+    const cueEl = shadow.getElementById('helm-breathing-cue');
+    const linearHeadlineEl = shadow.getElementById('helm-breathing-linear-headline');
+    const linearCountEl = shadow.getElementById('helm-breathing-linear-count');
+    const linearFillEl = shadow.getElementById('helm-breathing-linear-fill');
+
+    const updateBreathingGate = () => {
+      const snap = computeBreathingGateSnapshot(
+        Date.now() - gateStartedAt,
+        reducedMotion,
+        BREATHING_GATE_DURATION_MS,
+      );
+
+      if (gateEl) {
+        gateEl.dataset.phase = snap.phase;
+      }
+      if (linearFillEl) {
+        linearFillEl.style.transform = `scaleX(${snap.progress.toFixed(4)})`;
+      }
+      if (ringCountEl) {
+        const nextCount = snap.isLocked ? String(snap.remainingSeconds) : '✓';
+        if (ringCountEl.textContent !== nextCount) ringCountEl.textContent = nextCount;
+      }
+      if (headlineEl && headlineEl.textContent !== snap.headline) {
+        headlineEl.textContent = snap.headline;
+      }
+      if (cueEl && cueEl.textContent !== snap.cueText) {
+        cueEl.textContent = snap.cueText;
+      }
+      if (linearHeadlineEl && linearHeadlineEl.textContent !== snap.headline) {
+        linearHeadlineEl.textContent = snap.headline;
+      }
+      if (linearCountEl) {
+        const nextLinearCount = snap.isLocked ? `${snap.remainingSeconds}s` : 'Ready';
+        if (linearCountEl.textContent !== nextLinearCount) {
+          linearCountEl.textContent = nextLinearCount;
+        }
+      }
+
+      if (!snap.isLocked) {
+        gateLocked = false;
+        if (breathingGateTimer !== null) {
+          window.clearInterval(breathingGateTimer);
+          breathingGateTimer = null;
+        }
+        gateEl?.classList.add('unlocked');
+        const nextActions = computeSadPipActionState({
+          lockdownActive,
+          isShortsGuard,
+          budgetExhausted,
+          focusActive,
+          desktopConnected,
+          gateLocked: false,
+        });
+        if (twoMinBtn) {
+          twoMinBtn.disabled = nextActions.twoMinDisabled;
+          twoMinBtn.setAttribute('aria-disabled', String(nextActions.twoMinDisabled));
+        }
+        if (dimBwBtn) {
+          dimBwBtn.disabled = nextActions.dimBwDisabled;
+          dimBwBtn.setAttribute('aria-disabled', String(nextActions.dimBwDisabled));
+        }
+        if (unrestrictedBtn) {
+          unrestrictedBtn.disabled = nextActions.unrestrictedDisabled;
+          unrestrictedBtn.setAttribute('aria-disabled', String(nextActions.unrestrictedDisabled));
+        }
+      }
+    };
+
+    updateBreathingGate();
+    breathingGateTimer = window.setInterval(updateBreathingGate, 100);
+  }
+
   shadow.getElementById('btn-load-helm')?.addEventListener('click', async () => {
     await ext.runtime.sendMessage({
       type: 'FOCUS_HELM',
       closeTab: true,
       fromBlocker: true,
+      reason: 'steer_back',
+      url: window.location.href,
+    });
+  });
+
+  shadow.getElementById('btn-stuck')?.addEventListener('click', async () => {
+    await ext.runtime.sendMessage({
+      type: 'FOCUS_HELM',
+      closeTab: true,
+      fromBlocker: true,
+      reason: 'stuck',
       url: window.location.href,
     });
   });
@@ -523,8 +813,8 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     window.location.href = 'https://www.youtube.com/results?search_query=';
   });
 
-  shadow.getElementById('btn-two-min')?.addEventListener('click', async () => {
-    if (budgetExhausted) return;
+  twoMinBtn?.addEventListener('click', async () => {
+    if (gateLocked || budgetExhausted) return;
     const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
@@ -536,7 +826,8 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     showFloatingPill('two_min', domain, res?.override?.expiresAt ?? Date.now() + 120_000);
   });
 
-  shadow.getElementById('btn-dim-bw')?.addEventListener('click', async () => {
+  dimBwBtn?.addEventListener('click', async () => {
+    if (gateLocked) return;
     const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
@@ -549,6 +840,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
   });
 
   const grantUnrestricted = async () => {
+    if (gateLocked || unrestrictedBtn?.hidden) return;
     const res = await ext.runtime.sendMessage({
       type: 'SET_SITE_OVERRIDE',
       url: window.location.href,
@@ -560,7 +852,8 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     removeBanner();
   };
 
-  shadow.getElementById('btn-unrestricted')?.addEventListener('click', async () => {
+  unrestrictedBtn?.addEventListener('click', async () => {
+    if (gateLocked || unrestrictedBtn.hidden) return;
     if (requireChallenge) {
       const box = shadow.getElementById('helm-challenge-box');
       const input = shadow.getElementById('helm-challenge-input') as HTMLInputElement | null;

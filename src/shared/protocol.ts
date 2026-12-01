@@ -102,6 +102,15 @@ export interface DomainUsageDelta {
   activeSeconds: number;
   blockedAttempts?: number;
   returnedToHelmCount?: number;
+  stuckDetourCount?: number;
+}
+
+export type FocusHelmReason = 'steer_back' | 'stuck';
+
+export interface FocusHelmRequestPayload {
+  fromBlocker?: boolean;
+  domain?: string | null;
+  reason?: FocusHelmReason;
 }
 
 export interface CreateTaskFromExtensionPayload {
