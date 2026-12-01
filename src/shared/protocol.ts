@@ -1,4 +1,6 @@
-export const HELM_BRIDGE_BASE_URL = 'http://127.0.0.1:13793';
+import { getBridgeBaseUrl } from './appEnv';
+
+export const HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
 
 export type TaskBucket = 'today' | 'tomorrow' | 'backlog';
 export type TaskPriority = 'low' | 'medium' | 'high';

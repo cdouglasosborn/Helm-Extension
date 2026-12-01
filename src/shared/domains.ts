@@ -1,3 +1,8 @@
+import {
+  getExtensionAppEnv,
+  getOAuthLoopbackPort,
+  type ExtensionAppEnv,
+} from './appEnv';
 import type {
   CalmModeConfig,
   DetectedOnboardingTool,
@@ -387,14 +392,17 @@ export function deriveAppLabel(domain: string | null, title?: string | null): st
 /**
  * Detects whether a URL is a Helm OAuth completion callback tab that should auto-close.
  */
-export function isHelmOAuthCallbackUrl(rawUrl: string | null | undefined): boolean {
+export function isHelmOAuthCallbackUrl(
+  rawUrl: string | null | undefined,
+  env: ExtensionAppEnv = getExtensionAppEnv(),
+): boolean {
   if (!rawUrl) return false;
   try {
     const parsed = new URL(rawUrl);
-    // Direct local loopback callback from Helm's OAuthManager (port 13791)
+    // Direct local loopback callback from Helm's OAuthManager (13791 prod / 23791 dev)
     if (
       (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
-      parsed.port === '13791' &&
+      parsed.port === String(getOAuthLoopbackPort(env)) &&
       parsed.pathname === '/callback'
     ) {
       return true;

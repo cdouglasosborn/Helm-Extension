@@ -1,9 +1,14 @@
 // src/shared/appEnv.ts
+var PROD_BRIDGE_PORT = 13793;
+var DEV_BRIDGE_PORT = 23793;
 function getExtensionAppEnv() {
   const raw = (true ? "production" : "production").trim().toLowerCase();
   if (raw === "dev" || raw === "development") return "dev";
   if (raw === "staging" || raw === "stage") return "staging";
   return "production";
+}
+function getBridgePort(env = getExtensionAppEnv()) {
+  return env === "dev" ? DEV_BRIDGE_PORT : PROD_BRIDGE_PORT;
 }
 
 // src/shared/browserApi.ts
@@ -25,34 +30,7 @@ function detectBrowserName(userAgent = typeof navigator !== "undefined" ? naviga
   return "Browser";
 }
 
-// ../../packages/core/src/domain/types.ts
-var DEFAULT_PRIMARY_COLOR = "#7c3aed";
-var DEFAULT_UX_PREFERENCES = {
-  pipMode: "full",
-  showCircleStrip: false,
-  showMonetaryRoi: true,
-  dailyCapacityMinutes: 360,
-  peakFocusStartMinutes: null,
-  peakFocusEndMinutes: null,
-  primaryColor: DEFAULT_PRIMARY_COLOR,
-  wrapUpReminderEnabled: true,
-  wrapUpReminderMinutes: 16 * 60 + 55,
-  weeklyReviewReminderEnabled: true,
-  weeklyReviewReminderDay: 5,
-  weeklyReviewReminderMinutes: 16 * 60 + 55,
-  streakEnabled: true,
-  comboMultiplierEnabled: true,
-  soundEffectsEnabled: true,
-  pipNotificationsEnabled: true,
-  personalBestsEnabled: true,
-  showTimeSavedPill: true,
-  showDailyCapacity: true,
-  showDailyHacks: true,
-  showDailyRituals: true,
-  showTwoMinuteStart: true
-};
-
-// ../../node_modules/date-fns/constants.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/constants.js
 var daysInYear = 365.2425;
 var maxTime = Math.pow(10, 8) * 24 * 60 * 60 * 1e3;
 var minTime = -maxTime;
@@ -68,7 +46,7 @@ var secondsInMonth = secondsInYear / 12;
 var secondsInQuarter = secondsInMonth * 3;
 var constructFromSymbol = Symbol.for("constructDateFrom");
 
-// ../../node_modules/date-fns/constructFrom.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/constructFrom.js
 function constructFrom(date, value) {
   if (typeof date === "function") return date(value);
   if (date && typeof date === "object" && constructFromSymbol in date)
@@ -77,12 +55,12 @@ function constructFrom(date, value) {
   return new Date(value);
 }
 
-// ../../node_modules/date-fns/toDate.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/toDate.js
 function toDate(argument, context) {
   return constructFrom(context || argument, argument);
 }
 
-// ../../node_modules/date-fns/addDays.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/addDays.js
 function addDays(date, amount, options) {
   const _date = toDate(date, options?.in);
   if (isNaN(amount)) return constructFrom(options?.in || date, NaN);
@@ -91,13 +69,13 @@ function addDays(date, amount, options) {
   return _date;
 }
 
-// ../../node_modules/date-fns/_lib/defaultOptions.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/defaultOptions.js
 var defaultOptions = {};
 function getDefaultOptions() {
   return defaultOptions;
 }
 
-// ../../node_modules/date-fns/startOfWeek.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfWeek.js
 function startOfWeek(date, options) {
   const defaultOptions2 = getDefaultOptions();
   const weekStartsOn = options?.weekStartsOn ?? options?.locale?.options?.weekStartsOn ?? defaultOptions2.weekStartsOn ?? defaultOptions2.locale?.options?.weekStartsOn ?? 0;
@@ -109,12 +87,12 @@ function startOfWeek(date, options) {
   return _date;
 }
 
-// ../../node_modules/date-fns/startOfISOWeek.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfISOWeek.js
 function startOfISOWeek(date, options) {
   return startOfWeek(date, { ...options, weekStartsOn: 1 });
 }
 
-// ../../node_modules/date-fns/getISOWeekYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/getISOWeekYear.js
 function getISOWeekYear(date, options) {
   const _date = toDate(date, options?.in);
   const year = _date.getFullYear();
@@ -135,7 +113,7 @@ function getISOWeekYear(date, options) {
   }
 }
 
-// ../../node_modules/date-fns/_lib/getTimezoneOffsetInMilliseconds.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/getTimezoneOffsetInMilliseconds.js
 function getTimezoneOffsetInMilliseconds(date) {
   const _date = toDate(date);
   const utcDate = new Date(
@@ -153,7 +131,7 @@ function getTimezoneOffsetInMilliseconds(date) {
   return +date - +utcDate;
 }
 
-// ../../node_modules/date-fns/_lib/normalizeDates.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/normalizeDates.js
 function normalizeDates(context, ...dates) {
   const normalize = constructFrom.bind(
     null,
@@ -162,14 +140,14 @@ function normalizeDates(context, ...dates) {
   return dates.map(normalize);
 }
 
-// ../../node_modules/date-fns/startOfDay.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfDay.js
 function startOfDay(date, options) {
   const _date = toDate(date, options?.in);
   _date.setHours(0, 0, 0, 0);
   return _date;
 }
 
-// ../../node_modules/date-fns/differenceInCalendarDays.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/differenceInCalendarDays.js
 function differenceInCalendarDays(laterDate, earlierDate, options) {
   const [laterDate_, earlierDate_] = normalizeDates(
     options?.in,
@@ -183,7 +161,7 @@ function differenceInCalendarDays(laterDate, earlierDate, options) {
   return Math.round((laterTimestamp - earlierTimestamp) / millisecondsInDay);
 }
 
-// ../../node_modules/date-fns/startOfISOWeekYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfISOWeekYear.js
 function startOfISOWeekYear(date, options) {
   const year = getISOWeekYear(date, options);
   const fourthOfJanuary = constructFrom(options?.in || date, 0);
@@ -192,17 +170,17 @@ function startOfISOWeekYear(date, options) {
   return startOfISOWeek(fourthOfJanuary);
 }
 
-// ../../node_modules/date-fns/isDate.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/isDate.js
 function isDate(value) {
   return value instanceof Date || typeof value === "object" && Object.prototype.toString.call(value) === "[object Date]";
 }
 
-// ../../node_modules/date-fns/isValid.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/isValid.js
 function isValid(date) {
   return !(!isDate(date) && typeof date !== "number" || isNaN(+toDate(date)));
 }
 
-// ../../node_modules/date-fns/startOfYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfYear.js
 function startOfYear(date, options) {
   const date_ = toDate(date, options?.in);
   date_.setFullYear(date_.getFullYear(), 0, 1);
@@ -210,7 +188,7 @@ function startOfYear(date, options) {
   return date_;
 }
 
-// ../../node_modules/date-fns/locale/en-US/_lib/formatDistance.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US/_lib/formatDistance.js
 var formatDistanceLocale = {
   lessThanXSeconds: {
     one: "less than a second",
@@ -294,7 +272,7 @@ var formatDistance = (token, count, options) => {
   return result;
 };
 
-// ../../node_modules/date-fns/locale/_lib/buildFormatLongFn.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/_lib/buildFormatLongFn.js
 function buildFormatLongFn(args) {
   return (options = {}) => {
     const width = options.width ? String(options.width) : args.defaultWidth;
@@ -303,7 +281,7 @@ function buildFormatLongFn(args) {
   };
 }
 
-// ../../node_modules/date-fns/locale/en-US/_lib/formatLong.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US/_lib/formatLong.js
 var dateFormats = {
   full: "EEEE, MMMM do, y",
   long: "MMMM do, y",
@@ -337,7 +315,7 @@ var formatLong = {
   })
 };
 
-// ../../node_modules/date-fns/locale/en-US/_lib/formatRelative.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US/_lib/formatRelative.js
 var formatRelativeLocale = {
   lastWeek: "'last' eeee 'at' p",
   yesterday: "'yesterday at' p",
@@ -348,7 +326,7 @@ var formatRelativeLocale = {
 };
 var formatRelative = (token, _date, _baseDate, _options) => formatRelativeLocale[token];
 
-// ../../node_modules/date-fns/locale/_lib/buildLocalizeFn.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/_lib/buildLocalizeFn.js
 function buildLocalizeFn(args) {
   return (value, options) => {
     const context = options?.context ? String(options.context) : "standalone";
@@ -367,7 +345,7 @@ function buildLocalizeFn(args) {
   };
 }
 
-// ../../node_modules/date-fns/locale/en-US/_lib/localize.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US/_lib/localize.js
 var eraValues = {
   narrow: ["B", "A"],
   abbreviated: ["BC", "AD"],
@@ -529,7 +507,7 @@ var localize = {
   })
 };
 
-// ../../node_modules/date-fns/locale/_lib/buildMatchFn.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/_lib/buildMatchFn.js
 function buildMatchFn(args) {
   return (string, options = {}) => {
     const width = options.width;
@@ -571,7 +549,7 @@ function findIndex(array, predicate) {
   return void 0;
 }
 
-// ../../node_modules/date-fns/locale/_lib/buildMatchPatternFn.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/_lib/buildMatchPatternFn.js
 function buildMatchPatternFn(args) {
   return (string, options = {}) => {
     const matchResult = string.match(args.matchPattern);
@@ -586,7 +564,7 @@ function buildMatchPatternFn(args) {
   };
 }
 
-// ../../node_modules/date-fns/locale/en-US/_lib/match.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US/_lib/match.js
 var matchOrdinalNumberPattern = /^(\d+)(th|st|nd|rd)?/i;
 var parseOrdinalNumberPattern = /\d+/i;
 var matchEraPatterns = {
@@ -705,7 +683,7 @@ var match = {
   })
 };
 
-// ../../node_modules/date-fns/locale/en-US.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/locale/en-US.js
 var enUS = {
   code: "en-US",
   formatDistance,
@@ -719,7 +697,7 @@ var enUS = {
   }
 };
 
-// ../../node_modules/date-fns/getDayOfYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/getDayOfYear.js
 function getDayOfYear(date, options) {
   const _date = toDate(date, options?.in);
   const diff = differenceInCalendarDays(_date, startOfYear(_date));
@@ -727,14 +705,14 @@ function getDayOfYear(date, options) {
   return dayOfYear;
 }
 
-// ../../node_modules/date-fns/getISOWeek.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/getISOWeek.js
 function getISOWeek(date, options) {
   const _date = toDate(date, options?.in);
   const diff = +startOfISOWeek(_date) - +startOfISOWeekYear(_date);
   return Math.round(diff / millisecondsInWeek) + 1;
 }
 
-// ../../node_modules/date-fns/getWeekYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/getWeekYear.js
 function getWeekYear(date, options) {
   const _date = toDate(date, options?.in);
   const year = _date.getFullYear();
@@ -757,7 +735,7 @@ function getWeekYear(date, options) {
   }
 }
 
-// ../../node_modules/date-fns/startOfWeekYear.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/startOfWeekYear.js
 function startOfWeekYear(date, options) {
   const defaultOptions2 = getDefaultOptions();
   const firstWeekContainsDate = options?.firstWeekContainsDate ?? options?.locale?.options?.firstWeekContainsDate ?? defaultOptions2.firstWeekContainsDate ?? defaultOptions2.locale?.options?.firstWeekContainsDate ?? 1;
@@ -769,21 +747,21 @@ function startOfWeekYear(date, options) {
   return _date;
 }
 
-// ../../node_modules/date-fns/getWeek.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/getWeek.js
 function getWeek(date, options) {
   const _date = toDate(date, options?.in);
   const diff = +startOfWeek(_date, options) - +startOfWeekYear(_date, options);
   return Math.round(diff / millisecondsInWeek) + 1;
 }
 
-// ../../node_modules/date-fns/_lib/addLeadingZeros.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/addLeadingZeros.js
 function addLeadingZeros(number, targetLength) {
   const sign = number < 0 ? "-" : "";
   const output = Math.abs(number).toString().padStart(targetLength, "0");
   return sign + output;
 }
 
-// ../../node_modules/date-fns/_lib/format/lightFormatters.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/format/lightFormatters.js
 var lightFormatters = {
   // Year
   y(date, token) {
@@ -843,7 +821,7 @@ var lightFormatters = {
   }
 };
 
-// ../../node_modules/date-fns/_lib/format/formatters.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/format/formatters.js
 var dayPeriodEnum = {
   am: "am",
   pm: "pm",
@@ -1489,7 +1467,7 @@ function formatTimezone(offset, delimiter = "") {
   return sign + hours + delimiter + minutes;
 }
 
-// ../../node_modules/date-fns/_lib/format/longFormatters.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/format/longFormatters.js
 var dateLongFormatter = (pattern, formatLong2) => {
   switch (pattern) {
     case "P":
@@ -1546,7 +1524,7 @@ var longFormatters = {
   P: dateTimeLongFormatter
 };
 
-// ../../node_modules/date-fns/_lib/protectedTokens.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/_lib/protectedTokens.js
 var dayOfYearTokenRE = /^D+$/;
 var weekYearTokenRE = /^Y+$/;
 var throwTokens = ["D", "DD", "YY", "YYYY"];
@@ -1566,7 +1544,7 @@ function message(token, format2, input) {
   return `Use \`${token.toLowerCase()}\` instead of \`${token}\` (in \`${format2}\`) for formatting ${subject} to the input \`${input}\`; see: https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md`;
 }
 
-// ../../node_modules/date-fns/format.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/format.js
 var formattingTokensRegExp = /[yYQqMLwIdDecihHKkms]o|(\w)\1*|''|'(''|[^'])+('|$)|./g;
 var longFormattingTokensRegExp = /P+p+|P+|p+|''|'(''|[^'])+('|$)|./g;
 var escapedStringRegExp = /^'([^]*?)'?$/;
@@ -1632,7 +1610,7 @@ function cleanEscapedString(input) {
   return matched[1].replace(doubleQuoteRegExp, "'");
 }
 
-// ../../node_modules/date-fns/parseISO.js
+// ../../../../../../../Projects/Helm/node_modules/date-fns/parseISO.js
 function parseISO(argument, options) {
   const invalidDate = () => constructFrom(options?.in, NaN);
   const additionalDigits = options?.additionalDigits ?? 2;
@@ -1807,7 +1785,90 @@ function validateTimezone(_hours, minutes) {
   return minutes >= 0 && minutes <= 59;
 }
 
-// ../../packages/core/src/domain/taskParser.ts
+// ../../../../../../../Projects/Helm/packages/core/src/domain/calendarMath.ts
+var PIXELS_PER_HOUR = 66;
+var PIXELS_PER_MINUTE = PIXELS_PER_HOUR / 60;
+var TOTAL_DAY_MINUTES = 24 * 60;
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/standingRules.ts
+var DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5];
+var DEFAULT_WORKDAY_START_MINUTES = 9 * 60;
+var DEFAULT_WORKDAY_END_MINUTES = 18 * 60;
+var STANDING_RULE_PRESETS = [
+  {
+    id: "rule-no-deep-work-16",
+    label: "No deep work after 16:00",
+    kind: "no_deep_work_after",
+    enabled: true,
+    startMinutes: 16 * 60
+  },
+  {
+    id: "rule-buffer-15",
+    label: "Keep 15m buffer between blocks",
+    kind: "min_buffer_minutes",
+    enabled: true,
+    bufferMinutes: 15
+  },
+  {
+    id: "rule-protect-peak",
+    label: "Protect Peak Focus Window",
+    kind: "protect_peak_focus",
+    enabled: true
+  },
+  {
+    id: "rule-lunch-12",
+    label: "Keep lunch free 12:00\u201313:00",
+    kind: "protect_window",
+    enabled: true,
+    startMinutes: 12 * 60,
+    endMinutes: 13 * 60
+  },
+  {
+    id: "rule-no-tasks-before-0930",
+    label: "No tasks before 09:30",
+    kind: "no_tasks_before",
+    enabled: true,
+    startMinutes: 9 * 60 + 30
+  }
+];
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/types.ts
+var DEFAULT_PRIMARY_COLOR = "#7c3aed";
+var DEFAULT_UX_PREFERENCES = {
+  pipMode: "full",
+  showCircleStrip: false,
+  showMonetaryRoi: true,
+  dailyCapacityMinutes: 360,
+  peakFocusStartMinutes: null,
+  peakFocusEndMinutes: null,
+  primaryColor: DEFAULT_PRIMARY_COLOR,
+  wrapUpReminderEnabled: true,
+  wrapUpReminderMinutes: 16 * 60 + 55,
+  weeklyReviewReminderEnabled: true,
+  weeklyReviewReminderDay: 5,
+  weeklyReviewReminderMinutes: 16 * 60 + 55,
+  streakEnabled: true,
+  comboMultiplierEnabled: true,
+  soundEffectsEnabled: true,
+  pipNotificationsEnabled: true,
+  personalBestsEnabled: true,
+  showTimeSavedPill: true,
+  showDailyCapacity: true,
+  showDailyHacks: true,
+  showDailyRituals: true,
+  showTwoMinuteStart: true,
+  defaultTaskDurationMinutes: 30,
+  goalDefaultDurations: {},
+  miniModeStyle: "both",
+  trayTitleFormat: "icon_time_title",
+  autoEnterFocusView: false,
+  workDays: [...DEFAULT_WORK_DAYS],
+  workdayStartMinutes: DEFAULT_WORKDAY_START_MINUTES,
+  workdayEndMinutes: DEFAULT_WORKDAY_END_MINUTES,
+  standingRules: []
+};
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/taskParser.ts
 function toLocalDateKey(date = /* @__PURE__ */ new Date()) {
   return format(date, "yyyy-MM-dd");
 }
@@ -1816,10 +1877,11 @@ function isValidIsoDateKey(candidate) {
   const parsed = parseISO(candidate);
   return isValid(parsed) && format(parsed, "yyyy-MM-dd") === candidate;
 }
-function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), defaultBucket = "today", activeGoals) {
+function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), defaultBucket = "today", activeGoals, defaultDurationMinutes = 30, goalDefaultDurations) {
   const matchedTokens = [];
   let working = rawInput.trim();
-  let durationMinutes = 30;
+  const normalizedDefaultDuration = Number.isFinite(defaultDurationMinutes) && defaultDurationMinutes > 0 ? Math.max(15, Math.min(480, Math.round(defaultDurationMinutes / 15) * 15 || 15)) : 30;
+  let durationMinutes = normalizedDefaultDuration;
   let bucket = defaultBucket === "done" ? "today" : defaultBucket;
   let explicitDateKey = null;
   let priority = "medium";
@@ -1979,6 +2041,13 @@ function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), de
       }
     );
   }
+  const resolvedGoalSlug = goalSlug;
+  if (!hasExplicitDuration && resolvedGoalSlug && goalDefaultDurations) {
+    const goalMins = goalDefaultDurations[resolvedGoalSlug.toLowerCase()];
+    if (typeof goalMins === "number" && Number.isFinite(goalMins) && goalMins > 0) {
+      durationMinutes = Math.max(15, Math.min(480, Math.round(goalMins / 15) * 15 || 15));
+    }
+  }
   const cleanTitle = working.replace(/\s+/g, " ").trim();
   let plannedDate = explicitDateKey;
   if (plannedDate === null) {
@@ -2001,22 +2070,73 @@ function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), de
   };
 }
 
-// ../../packages/core/src/domain/calendarMath.ts
-var PIXELS_PER_HOUR = 66;
-var PIXELS_PER_MINUTE = PIXELS_PER_HOUR / 60;
-var TOTAL_DAY_MINUTES = 24 * 60;
+// ../../../../../../../Projects/Helm/packages/core/src/domain/brainDump.ts
+var IMPERATIVE_TASK_VERBS = [
+  "email",
+  "call",
+  "send",
+  "draft",
+  "write",
+  "review",
+  "fix",
+  "update",
+  "finish",
+  "buy",
+  "book",
+  "schedule",
+  "prep",
+  "prepare",
+  "clean",
+  "check",
+  "reply",
+  "follow up",
+  "submit",
+  "ship",
+  "deploy",
+  "test",
+  "plan",
+  "meet",
+  "pay",
+  "order",
+  "pick up",
+  "drop off",
+  "read",
+  "research",
+  "design",
+  "build",
+  "refactor",
+  "sync",
+  "organize",
+  "talk to",
+  "text",
+  "message",
+  "cancel",
+  "renew",
+  "confirm",
+  "sign",
+  "upload",
+  "download",
+  "record",
+  "edit",
+  "publish",
+  "pitch",
+  "outline",
+  "audit",
+  "debug",
+  "merge",
+  "release",
+  "file",
+  "archive"
+];
+var VERB_PATTERN = IMPERATIVE_TASK_VERBS.map((v) => v.replace(/\s+/g, "\\s+")).join("|");
 
-// ../../packages/core/src/domain/autoScheduler.ts
-var DEFAULT_WORKDAY_START = 9 * 60;
-var DEFAULT_WORKDAY_END = 18 * 60;
-var DEFAULT_EXTENDED_END = 22 * 60;
-
-// ../../packages/core/src/domain/pipTypes.ts
+// ../../../../../../../Projects/Helm/packages/core/src/domain/pipTypes.ts
 var PIP_HISTORY_WINDOW_MS = 20 * 60 * 1e3;
 
-// ../../packages/core/src/domain/proFeatures.ts
-var FREE_INTEGRATION_LIMIT = 3;
-var FREE_TWO_WAY_SYNC_LIMIT = 3;
+// ../../../../../../../Projects/Helm/packages/core/src/domain/proFeatures.ts
+var FREE_PRIMARY_CALENDAR_LIMIT = 1;
+var FREE_TASK_IMPORT_LIMIT = 2;
+var FREE_INTEGRATION_LIMIT = FREE_PRIMARY_CALENDAR_LIMIT + FREE_TASK_IMPORT_LIMIT;
 var ALL_PRO_FEATURES = [
   "unlimited_integrations",
   "two_way_sync",
@@ -2029,22 +2149,24 @@ var ALL_PRO_FEATURES = [
   "voice_capture",
   "seasons_goals",
   "zapier_automation",
-  "monetary_roi"
+  "monetary_roi",
+  "cloud_sync",
+  "local_mcp"
 ];
 var PRO_FEATURES = {
   unlimited_integrations: {
     id: "unlimited_integrations",
-    title: "Unlimited Integrations (37+ Apps)",
+    title: "Unlimited Integrations (37+ Apps) & Multi-Account",
     shortLabel: "Unlimited Apps",
-    description: "Connect Linear, Notion, Jira, Todoist, Asana, Gmail, Google Calendar, Slack, and 30+ more tools simultaneously.",
-    freeSummary: `Free plan includes up to ${FREE_INTEGRATION_LIMIT} connected apps or calendar feeds.`
+    description: "Connect Linear, Notion, Jira, Todoist, Asana, Gmail, Google Calendar, Outlook, Slack, and 30+ more tools simultaneously \u2014 including multiple accounts per app.",
+    freeSummary: "Free plan includes 1 primary calendar, .ics feeds, and up to 2 read-only task imports."
   },
   two_way_sync: {
     id: "two_way_sync",
-    title: "Unlimited 2-Way Live Sync",
+    title: "2-Way Live Sync",
     shortLabel: "2-Way Sync",
-    description: "Automatically push task completions and schedule changes back to all connected external tools in real time.",
-    freeSummary: `Free plan includes 2-way sync on up to ${FREE_TWO_WAY_SYNC_LIMIT} integrations.`
+    description: "Automatically push task completions and schedule changes back to connected external tools in real time.",
+    freeSummary: "Free plan includes read-only task imports. 2-way writeback requires Helm Pro."
   },
   multi_day_calendar: {
     id: "multi_day_calendar",
@@ -2076,9 +2198,9 @@ var PRO_FEATURES = {
   },
   ai_agents: {
     id: "ai_agents",
-    title: "BYO AI Agents (Gemini, ChatGPT & Claude)",
-    shortLabel: "AI Agents",
-    description: 'Plug in your own API keys for Google Gemini, ChatGPT, or Claude to power subtask breakdowns, "What Next", and coaching.',
+    title: "AI Workflows (BYOK: Gemini, ChatGPT & Claude)",
+    shortLabel: "AI Workflows",
+    description: "Captain Pip executable co-pilot + memory, AI Input, AI Voice Brain-Dump, and AI Weekly Patterns \u2014 zero AI credit caps, zero token markup.",
     freeSummary: "Free plan uses the local heuristic planner."
   },
   pattern_coach: {
@@ -2090,10 +2212,10 @@ var PRO_FEATURES = {
   },
   voice_capture: {
     id: "voice_capture",
-    title: "Voice-to-Task Dictation (\u2318\u21E7V)",
-    shortLabel: "Voice Capture",
-    description: "Dictate tasks naturally by voice and convert speech straight into rapid-add tokens (~duration, @date, !priority).",
-    freeSummary: "Free plan supports keyboard rapid-add capture."
+    title: "Multi-Task AI Voice Brain-Dump",
+    shortLabel: "AI Voice Brain-Dump",
+    description: "Ramble naturally and split multi-task voice dumps into structured tasks with durations, ^Season tags, and Today/Tomorrow/Backlog routing.",
+    freeSummary: "Free plan includes single-task voice dictation (\u2318\u21E7V) into rapid-add tokens."
   },
   seasons_goals: {
     id: "seasons_goals",
@@ -2111,23 +2233,37 @@ var PRO_FEATURES = {
   },
   monetary_roi: {
     id: "monetary_roi",
-    title: "Monetary Focus ROI & Multi-Currency",
-    shortLabel: "Monetary ROI",
-    description: "Convert reclaimed focus time into real monetary value with custom hourly rates across GBP, USD, EUR, CAD, AUD, JPY & CHF.",
-    freeSummary: "Free plan tracks minutes saved and daily Focus Score."
+    title: "Historical Focus ROI & Season Goal ROI",
+    shortLabel: "Historical ROI",
+    description: "Unlock multi-week Focus ROI trends in Weekly Patterns, Season Goal ROI tracking, and historical analytics.",
+    freeSummary: "Free plan includes live TopBar and End-of-Day Shutdown monetary Focus ROI."
+  },
+  cloud_sync: {
+    id: "cloud_sync",
+    title: "Encrypted Cloud Sync V3 & Mobile Companion",
+    shortLabel: "Cloud Sync & Mobile",
+    description: "Sync your workspace with AES-256-GCM encryption across up to 5 Desktop & Mobile devices.",
+    freeSummary: "Free plan runs locally on Desktop with opt-in local helm-backup.db."
+  },
+  local_mcp: {
+    id: "local_mcp",
+    title: "Local MCP Server",
+    shortLabel: "Local MCP",
+    description: "Connect Claude Desktop, Cursor, and local AI coding agents directly to your Helm workspace over localhost MCP.",
+    freeSummary: "Available with Helm Pro."
   }
 };
 var PRO_FEATURE_LIST = ALL_PRO_FEATURES.map((id) => PRO_FEATURES[id]);
 
-// ../../packages/core/src/domain/ritualReminders.ts
+// ../../../../../../../Projects/Helm/packages/core/src/domain/ritualReminders.ts
 var DEFAULT_WRAP_UP_REMINDER_MINUTES = 16 * 60 + 55;
 var DEFAULT_WEEKLY_REVIEW_REMINDER_MINUTES = 16 * 60 + 55;
 
-// ../../packages/core/src/crypto/snapshotCrypto.ts
+// ../../../../../../../Projects/Helm/packages/core/src/crypto/snapshotCrypto.ts
 var textEncoder = new TextEncoder();
 var textDecoder = new TextDecoder();
 
-// ../../packages/core/src/db/merge.ts
+// ../../../../../../../Projects/Helm/packages/core/src/db/merge.ts
 var TOMBSTONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
 
 // src/shared/taskParser.ts
@@ -2220,7 +2356,7 @@ function renderEnvBadge() {
   }
   envBadgeEl.textContent = env === "dev" ? "DEV" : "STAGING";
   envBadgeEl.className = `env-badge ${env}`;
-  envBadgeEl.title = `Helm Extension ${env === "dev" ? "Development" : "Staging"} build`;
+  envBadgeEl.title = `Helm Extension ${env === "dev" ? "Development" : "Staging"} build (127.0.0.1:${getBridgePort(env)})`;
 }
 async function init() {
   renderEnvBadge();

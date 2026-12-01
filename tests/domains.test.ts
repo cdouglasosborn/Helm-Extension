@@ -25,6 +25,9 @@ describe('Helm Extension domain & onboarding helpers', () => {
     expect(isHelmOAuthCallbackUrl('http://127.0.0.1:13791/callback?code=abc&state=123')).toBe(true);
     expect(isHelmOAuthCallbackUrl('http://127.0.0.1:13793/api/extension/heartbeat')).toBe(false);
     expect(isHelmOAuthCallbackUrl('https://google.com')).toBe(false);
+    expect(isHelmOAuthCallbackUrl('http://127.0.0.1:23791/callback?code=abc', 'dev')).toBe(true);
+    expect(isHelmOAuthCallbackUrl('http://127.0.0.1:13791/callback?code=abc', 'dev')).toBe(false);
+    expect(isHelmOAuthCallbackUrl('http://127.0.0.1:23791/callback?code=abc', 'production')).toBe(false);
   });
 
   it('detects tools for Helm onboarding sorted by visit count', () => {
