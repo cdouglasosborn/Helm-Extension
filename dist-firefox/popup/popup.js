@@ -25,6 +25,63 @@ function detectBrowserName(userAgent = typeof navigator !== "undefined" ? naviga
   return "Browser";
 }
 
+// src/shared/consent.ts
+var CONSENT_POLICY_VERSION = 1;
+var DEFAULT_DATA_CONSENT = {
+  status: "undecided",
+  version: CONSENT_POLICY_VERSION,
+  updatedAt: null,
+  scopes: {
+    activeTabActivity: false,
+    tabsIndex: false,
+    historyAndOnboarding: false
+  }
+};
+function createDefaultConsent() {
+  return {
+    status: DEFAULT_DATA_CONSENT.status,
+    version: DEFAULT_DATA_CONSENT.version,
+    updatedAt: DEFAULT_DATA_CONSENT.updatedAt,
+    scopes: { ...DEFAULT_DATA_CONSENT.scopes }
+  };
+}
+function normalizeConsentState(raw) {
+  if (!raw || typeof raw !== "object") {
+    return createDefaultConsent();
+  }
+  const candidate = raw;
+  if (candidate.version !== CONSENT_POLICY_VERSION) {
+    return createDefaultConsent();
+  }
+  const updatedAt = typeof candidate.updatedAt === "number" && Number.isFinite(candidate.updatedAt) ? candidate.updatedAt : null;
+  if (candidate.status === "declined") {
+    return {
+      status: "declined",
+      version: CONSENT_POLICY_VERSION,
+      updatedAt,
+      scopes: {
+        activeTabActivity: false,
+        tabsIndex: false,
+        historyAndOnboarding: false
+      }
+    };
+  }
+  if (candidate.status === "granted") {
+    const rawScopes = candidate.scopes && typeof candidate.scopes === "object" ? candidate.scopes : {};
+    return {
+      status: "granted",
+      version: CONSENT_POLICY_VERSION,
+      updatedAt,
+      scopes: {
+        activeTabActivity: rawScopes.activeTabActivity === true,
+        tabsIndex: rawScopes.tabsIndex === true,
+        historyAndOnboarding: rawScopes.historyAndOnboarding === true
+      }
+    };
+  }
+  return createDefaultConsent();
+}
+
 // ../../packages/core/src/domain/types.ts
 var DEFAULT_PRIMARY_COLOR = "#7c3aed";
 var DEFAULT_UX_PREFERENCES = {
@@ -49,7 +106,9 @@ var DEFAULT_UX_PREFERENCES = {
   showDailyCapacity: true,
   showDailyHacks: true,
   showDailyRituals: true,
-  showTwoMinuteStart: true
+  showTwoMinuteStart: true,
+  defaultTaskDurationMinutes: 30,
+  goalDefaultDurations: {}
 };
 
 // ../../node_modules/date-fns/constants.js
@@ -1816,10 +1875,11 @@ function isValidIsoDateKey(candidate) {
   const parsed = parseISO(candidate);
   return isValid(parsed) && format(parsed, "yyyy-MM-dd") === candidate;
 }
-function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), defaultBucket = "today", activeGoals) {
+function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), defaultBucket = "today", activeGoals, defaultDurationMinutes = 30, goalDefaultDurations) {
   const matchedTokens = [];
   let working = rawInput.trim();
-  let durationMinutes = 30;
+  const normalizedDefaultDuration = Number.isFinite(defaultDurationMinutes) && defaultDurationMinutes > 0 ? Math.max(15, Math.min(480, Math.round(defaultDurationMinutes / 15) * 15 || 15)) : 30;
+  let durationMinutes = normalizedDefaultDuration;
   let bucket = defaultBucket === "done" ? "today" : defaultBucket;
   let explicitDateKey = null;
   let priority = "medium";
@@ -1979,6 +2039,13 @@ function parseRapidTaskInput(rawInput, baseDate = /* @__PURE__ */ new Date(), de
       }
     );
   }
+  const resolvedGoalSlug = goalSlug;
+  if (!hasExplicitDuration && resolvedGoalSlug && goalDefaultDurations) {
+    const goalMins = goalDefaultDurations[resolvedGoalSlug.toLowerCase()];
+    if (typeof goalMins === "number" && Number.isFinite(goalMins) && goalMins > 0) {
+      durationMinutes = Math.max(15, Math.min(480, Math.round(goalMins / 15) * 15 || 15));
+    }
+  }
   const cleanTitle = working.replace(/\s+/g, " ").trim();
   let plannedDate = explicitDateKey;
   if (plannedDate === null) {
@@ -2010,6 +2077,94 @@ var TOTAL_DAY_MINUTES = 24 * 60;
 var DEFAULT_WORKDAY_START = 9 * 60;
 var DEFAULT_WORKDAY_END = 18 * 60;
 var DEFAULT_EXTENDED_END = 22 * 60;
+
+// ../../packages/core/src/domain/replanMath.ts
+var DEFAULT_REPLAN_WORKDAY_END = 18 * 60;
+
+// ../../packages/core/src/domain/quickStart.ts
+var QUICK_START_STEPS = [
+  {
+    day: 1,
+    id: "two_min_start",
+    title: "Take a 2-minute start",
+    valueHook: "Beat inertia without a full plan\u2014run one short focus block in Mini and see Focus ROI in action.",
+    ctaLabel: "Start 2m block",
+    organicLabel: "2-Minute Start"
+  },
+  {
+    day: 2,
+    id: "calendar_sync",
+    title: "Bring in your calendar",
+    valueHook: "See meetings beside your tasks so your daily plan reflects real availability, not guesswork.",
+    ctaLabel: "Connect Calendar",
+    organicLabel: "Calendar Sync"
+  },
+  {
+    day: 3,
+    id: "todays_load",
+    title: "Check Today's load",
+    valueHook: "Spot an overbooked day early and trim what doesn't fit with one-click Lighten Today.",
+    ctaLabel: "Review Today's load",
+    organicLabel: "Today's Load"
+  },
+  {
+    day: 4,
+    id: "wrap_up_day",
+    title: "Close out with Wrap Up Day",
+    valueHook: "Spend 60 seconds reviewing what got done and rolling leftovers cleanly to tomorrow (\u2318 \u21E7 E).",
+    ctaLabel: "Try Wrap Up",
+    organicLabel: "Wrap Up Day"
+  },
+  {
+    day: 5,
+    id: "preview_auto_add",
+    title: "Preview Auto Add",
+    valueHook: "Let Helm place unscheduled tasks into open slots\u2014with a full preview before anything moves.",
+    ctaLabel: "Preview Auto Add",
+    organicLabel: "Auto Add"
+  },
+  {
+    day: 6,
+    id: "browser_guard",
+    title: "Guard your browser habits",
+    valueHook: "Pair the Chrome Extension and review your top 50 sites to block distractions in one click.",
+    ctaLabel: "Review Top 50 sites",
+    organicLabel: "Browser Guard"
+  },
+  {
+    day: 7,
+    id: "weekly_patterns",
+    title: "Read your Weekly Patterns",
+    valueHook: "Your first week of local focus data is ready\u2014see your Peak Focus Window and estimation drift.",
+    ctaLabel: "Open Weekly Patterns",
+    organicLabel: "Weekly Patterns"
+  },
+  {
+    day: 8,
+    id: "voice_capture",
+    title: "Clear your head by voice",
+    valueHook: "Speak tasks out loud (\u2318 \u21E7 V) and let Helm turn messy thoughts into structured blocks.",
+    ctaLabel: "Try Voice Capture",
+    organicLabel: "Voice Capture"
+  },
+  {
+    day: 9,
+    id: "seasons",
+    title: "Anchor work to Seasons",
+    valueHook: "Tag tasks with ^slug to see how much weekly focus goes toward your top 3 quarterly goals.",
+    ctaLabel: "Set a Season",
+    organicLabel: "Seasons"
+  },
+  {
+    day: 10,
+    id: "local_mcp",
+    title: "Connect Local MCP",
+    valueHook: "Give AI tools like Claude or Cursor direct access to your local-first tasks and schedule.",
+    ctaLabel: "Enable Local MCP",
+    organicLabel: "Local MCP"
+  }
+];
+var QUICK_START_TOTAL_DAYS = QUICK_START_STEPS.length;
 
 // ../../packages/core/src/domain/pipTypes.ts
 var PIP_HISTORY_WINDOW_MS = 20 * 60 * 1e3;
@@ -2146,6 +2301,8 @@ function parseRapidTaskInput2(rawInput, baseDate = /* @__PURE__ */ new Date(), d
 
 // src/popup/popup.ts
 var ext = getExtensionApi();
+var isOnboardingPage = new URLSearchParams(window.location.search).get("onboarding") === "1";
+document.body.classList.toggle("onboarding-page", isOnboardingPage);
 var selectedBucket = "today";
 var selectedDuration = 30;
 var selectedPriority = "medium";
@@ -2156,6 +2313,28 @@ var currentCalmPlatform = null;
 var isCalmEnabled = false;
 var isLockdownActive = false;
 var browserName = detectBrowserName();
+var consentState = DEFAULT_DATA_CONSENT;
+var historySupported = false;
+var historyGranted = false;
+var consentScreenEl = document.getElementById("consent-screen");
+var consentTitleEl = document.getElementById("consent-title");
+var consentStatusPill = document.getElementById("consent-status-pill");
+var consentActionsPrompt = document.getElementById("consent-actions-prompt");
+var consentActionsManage = document.getElementById("consent-actions-manage");
+var consentAllowBtn = document.getElementById("consent-allow-btn");
+var consentDeclineBtn = document.getElementById("consent-decline-btn");
+var consentPromptBackBtn = document.getElementById("consent-prompt-back-btn");
+var consentRevokeBtn = document.getElementById("consent-revoke-btn");
+var consentBackBtn = document.getElementById("consent-back-btn");
+var consentFeedbackEl = document.getElementById("consent-feedback");
+var onboardingDoneEl = document.getElementById("onboarding-done");
+var onboardingDoneTitleEl = document.getElementById("onboarding-done-title");
+var onboardingDoneBodyEl = document.getElementById("onboarding-done-body");
+var onboardingCloseBtn = document.getElementById("onboarding-close-btn");
+var onboardingReviewBtn = document.getElementById("onboarding-review-btn");
+var mainAppEl = document.getElementById("main-app");
+var privacyBarTextEl = document.getElementById("privacy-bar-text");
+var managePrivacyBtn = document.getElementById("manage-privacy-btn");
 var taskInput = document.getElementById("task-input");
 var parsedTokensEl = document.getElementById("parsed-tokens");
 var pageChipEl = document.getElementById("page-chip");
@@ -2175,6 +2354,86 @@ var form = document.getElementById("task-form");
 function showFeedback(text, kind) {
   feedbackEl.textContent = text;
   feedbackEl.className = `feedback ${kind}`;
+}
+function showConsentFeedback(text, kind) {
+  consentFeedbackEl.textContent = text;
+  consentFeedbackEl.className = `feedback ${kind}`;
+}
+function clearConsentFeedback() {
+  consentFeedbackEl.textContent = "";
+  consentFeedbackEl.className = "feedback hidden";
+}
+function setConsentButtonsDisabled(disabled) {
+  consentAllowBtn.disabled = disabled;
+  consentDeclineBtn.disabled = disabled;
+  consentRevokeBtn.disabled = disabled;
+  consentBackBtn.disabled = disabled;
+  consentPromptBackBtn.disabled = disabled;
+}
+function updatePrivacyBar() {
+  if (consentState.status === "granted") {
+    privacyBarTextEl.textContent = "Local sync: On (127.0.0.1:13793)";
+    managePrivacyBtn.textContent = "Manage / Revoke";
+  } else {
+    privacyBarTextEl.textContent = "Tab & history sync: Off";
+    managePrivacyBtn.textContent = "Review & Enable";
+  }
+  if (consentState.status === "granted" && historySupported && (!historyGranted || !consentState.scopes.historyAndOnboarding)) {
+    historyOptInRow.classList.remove("hidden");
+  } else {
+    historyOptInRow.classList.add("hidden");
+  }
+}
+function showConsentView(manageMode = false) {
+  clearConsentFeedback();
+  consentScreenEl.classList.remove("hidden");
+  onboardingDoneEl.classList.add("hidden");
+  mainAppEl.classList.add("hidden");
+  if (consentState.status === "granted") {
+    consentStatusPill.textContent = consentState.scopes.historyAndOnboarding ? "Currently connected (tabs, active tab & 90-day history)" : "Currently connected (tabs & active tab; history optional)";
+    consentStatusPill.className = "consent-status-pill granted";
+    consentStatusPill.classList.remove("hidden");
+  } else if (consentState.status === "declined") {
+    consentStatusPill.textContent = "Currently declined \u2014 Quick Add & Browser Guard only";
+    consentStatusPill.className = "consent-status-pill declined";
+    consentStatusPill.classList.remove("hidden");
+  } else {
+    consentStatusPill.className = "consent-status-pill hidden";
+  }
+  if (manageMode && consentState.status === "granted") {
+    consentActionsPrompt.classList.add("hidden");
+    consentActionsManage.classList.remove("hidden");
+    consentBackBtn.classList.toggle("hidden", isOnboardingPage);
+  } else {
+    consentActionsPrompt.classList.remove("hidden");
+    consentActionsManage.classList.add("hidden");
+    consentPromptBackBtn.classList.toggle(
+      "hidden",
+      isOnboardingPage || consentState.status === "undecided"
+    );
+  }
+  consentTitleEl?.focus();
+}
+function showOnboardingDoneView(granted) {
+  consentScreenEl.classList.add("hidden");
+  mainAppEl.classList.add("hidden");
+  onboardingDoneEl.classList.remove("hidden");
+  if (granted) {
+    onboardingDoneTitleEl.textContent = "Connected to Helm Desktop";
+    onboardingDoneBodyEl.textContent = historyGranted ? "Tab indexing, active tab Browser Guard, and 90-day history search are enabled over 127.0.0.1:13793. You can revoke consent anytime from the Helm toolbar popup." : "Tab indexing and active tab Browser Guard are enabled over 127.0.0.1:13793. History remains off unless you enable it later. You can revoke consent anytime from the Helm toolbar popup.";
+  } else {
+    onboardingDoneTitleEl.textContent = "Local-only mode active";
+    onboardingDoneBodyEl.textContent = "No browsing history, tab lists, or onboarding site data were read or sent. Quick Add, Browser Guard, and Calm Mode still work normally, and you can connect later from the Helm popup.";
+  }
+  onboardingDoneTitleEl?.focus();
+}
+function showMainView() {
+  consentScreenEl.classList.add("hidden");
+  onboardingDoneEl.classList.add("hidden");
+  mainAppEl.classList.remove("hidden");
+  updatePrivacyBar();
+  updateBlockButtonLabel();
+  updateParsedPreview();
 }
 function updateParsedPreview() {
   const parsed = parseRapidTaskInput2(taskInput.value, /* @__PURE__ */ new Date(), selectedBucket);
@@ -2232,11 +2491,9 @@ async function init() {
     }
     connectionPill.className = `status-pill ${connected ? "connected" : "disconnected"}`;
     connectionLabel.textContent = connected ? "Helm Active" : "Standalone Mode";
-    if (res.historySupported && !res.historyGranted) {
-      historyOptInRow.classList.remove("hidden");
-    } else {
-      historyOptInRow.classList.add("hidden");
-    }
+    consentState = normalizeConsentState(res.consent);
+    historySupported = Boolean(res.historySupported);
+    historyGranted = Boolean(res.historyGranted);
     if (res.tab) {
       currentUrl = res.tab.url || null;
       currentDomain = res.tab.domain || null;
@@ -2254,10 +2511,106 @@ async function init() {
     isLockdownActive = Boolean(res.lockdownActive);
     currentCalmPlatform = typeof res.calmPlatform === "string" ? res.calmPlatform : null;
     isCalmEnabled = Boolean(res.calmPlatformEnabled);
-    updateBlockButtonLabel();
-    updateParsedPreview();
+    if (isOnboardingPage || consentState.status === "undecided") {
+      showConsentView(consentState.status === "granted");
+    } else {
+      showMainView();
+    }
+  } else {
+    consentState = DEFAULT_DATA_CONSENT;
+    showConsentView(false);
   }
 }
+consentAllowBtn.addEventListener("click", async () => {
+  setConsentButtonsDisabled(true);
+  const shouldRequestHistory = historySupported && !historyGranted && Boolean(ext.permissions?.request);
+  const historyPermissionPromise = shouldRequestHistory ? Promise.resolve(ext.permissions.request({ permissions: ["history"] })).catch(() => false) : Promise.resolve(historyGranted);
+  const initialConsentPromise = ext.runtime.sendMessage({
+    type: "SET_DATA_CONSENT",
+    decision: "granted",
+    includeHistory: historyGranted
+  });
+  try {
+    const [initialRes, includeHistory] = await Promise.all([
+      initialConsentPromise,
+      historyPermissionPromise
+    ]);
+    if (!initialRes?.ok) {
+      showConsentFeedback("Could not save consent preference. Please try again.", "error");
+      return;
+    }
+    let finalConsent = normalizeConsentState(initialRes.consent);
+    let finalHistoryGranted = Boolean(initialRes.historyGranted);
+    if (includeHistory && !finalConsent.scopes.historyAndOnboarding) {
+      const historyRes = await ext.runtime.sendMessage({ type: "HISTORY_PERMISSION_GRANTED" });
+      if (historyRes?.ok) {
+        finalConsent = normalizeConsentState(historyRes.consent);
+        finalHistoryGranted = Boolean(historyRes.historyGranted ?? true);
+      }
+    }
+    consentState = finalConsent;
+    historyGranted = finalHistoryGranted;
+    if (isOnboardingPage) {
+      showOnboardingDoneView(true);
+    } else {
+      showMainView();
+      showFeedback("Connected to Helm Desktop over 127.0.0.1:13793.", "success");
+    }
+  } catch {
+    showConsentFeedback("Could not reach Helm extension background service.", "error");
+  } finally {
+    setConsentButtonsDisabled(false);
+  }
+});
+async function handleDeclineOrRevoke(revoked) {
+  setConsentButtonsDisabled(true);
+  try {
+    const res = await ext.runtime.sendMessage({
+      type: "SET_DATA_CONSENT",
+      decision: "declined"
+    });
+    if (res?.ok) {
+      consentState = normalizeConsentState(res.consent);
+      historyGranted = Boolean(res.historyGranted);
+      if (isOnboardingPage) {
+        showOnboardingDoneView(false);
+      } else {
+        showMainView();
+        showFeedback(
+          revoked ? "Consent revoked. History, tab, and activity sync stopped." : "Local-only mode active. Quick Add & Browser Guard work normally.",
+          "success"
+        );
+      }
+    } else {
+      showConsentFeedback("Could not save privacy preference. Please try again.", "error");
+    }
+  } catch {
+    showConsentFeedback("Could not reach Helm extension background service.", "error");
+  } finally {
+    setConsentButtonsDisabled(false);
+  }
+}
+consentDeclineBtn.addEventListener("click", () => {
+  void handleDeclineOrRevoke(false);
+});
+consentRevokeBtn.addEventListener("click", () => {
+  void handleDeclineOrRevoke(true);
+});
+consentBackBtn.addEventListener("click", () => {
+  showMainView();
+});
+consentPromptBackBtn.addEventListener("click", () => {
+  showMainView();
+});
+managePrivacyBtn.addEventListener("click", () => {
+  showConsentView(consentState.status === "granted");
+});
+onboardingCloseBtn.addEventListener("click", () => {
+  window.close();
+});
+onboardingReviewBtn.addEventListener("click", () => {
+  showConsentView(consentState.status === "granted");
+});
 document.querySelectorAll(".seg-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const bucket = btn.dataset.bucket;
@@ -2284,6 +2637,11 @@ document.querySelectorAll(".pri-btn").forEach((btn) => {
   });
 });
 taskInput.addEventListener("input", updateParsedPreview);
+taskInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.isComposing) {
+    e.preventDefault();
+  }
+});
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const raw = taskInput.value.trim();
@@ -2318,11 +2676,20 @@ form.addEventListener("submit", async (e) => {
 });
 enableHistoryBtn.addEventListener("click", async () => {
   try {
-    const granted = await ext.permissions.request({ permissions: ["history"] });
+    const granted = historyGranted ? true : await ext.permissions.request({ permissions: ["history"] });
     if (granted) {
-      historyOptInRow.classList.add("hidden");
-      await ext.runtime.sendMessage({ type: "HISTORY_PERMISSION_GRANTED" });
-      showFeedback("History search enabled for Helm.", "success");
+      const res = await ext.runtime.sendMessage({ type: "HISTORY_PERMISSION_GRANTED" });
+      if (res?.ok) {
+        historyGranted = Boolean(res.historyGranted ?? true);
+        consentState = normalizeConsentState(res.consent);
+        updatePrivacyBar();
+        showFeedback("History search enabled for Helm.", "success");
+      } else {
+        showFeedback(
+          String(res?.error ?? "Please allow browser data sync before enabling history."),
+          "error"
+        );
+      }
     } else {
       showFeedback("History access stays off. All other features work normally.", "error");
     }

@@ -28,6 +28,7 @@ let historySupported = false;
 let historyGranted = false;
 
 const consentScreenEl = document.getElementById('consent-screen') as HTMLElement;
+const consentTitleEl = document.getElementById('consent-title') as HTMLHeadingElement;
 const consentStatusPill = document.getElementById('consent-status-pill') as HTMLDivElement;
 const consentActionsPrompt = document.getElementById('consent-actions-prompt') as HTMLDivElement;
 const consentActionsManage = document.getElementById('consent-actions-manage') as HTMLDivElement;
@@ -97,7 +98,11 @@ function updatePrivacyBar(): void {
     managePrivacyBtn.textContent = 'Review & Enable';
   }
 
-  if (consentState.status === 'granted' && historySupported && !historyGranted) {
+  if (
+    consentState.status === 'granted' &&
+    historySupported &&
+    (!historyGranted || !consentState.scopes.historyAndOnboarding)
+  ) {
     historyOptInRow.classList.remove('hidden');
   } else {
     historyOptInRow.classList.add('hidden');
@@ -136,6 +141,7 @@ function showConsentView(manageMode = false): void {
       isOnboardingPage || consentState.status === 'undecided',
     );
   }
+  consentTitleEl?.focus();
 }
 
 function showOnboardingDoneView(granted: boolean): void {
@@ -153,6 +159,7 @@ function showOnboardingDoneView(granted: boolean): void {
     onboardingDoneBodyEl.textContent =
       'No browsing history, tab lists, or onboarding site data were read or sent. Quick Add, Browser Guard, and Calm Mode still work normally, and you can connect later from the Helm popup.';
   }
+  onboardingDoneTitleEl?.focus();
 }
 
 function showMainView(): void {
@@ -263,33 +270,50 @@ async function init(): Promise<void> {
 
 consentAllowBtn.addEventListener('click', async () => {
   setConsentButtonsDisabled(true);
-  let includeHistory = historyGranted;
-  if (historySupported && !historyGranted && ext.permissions?.request) {
-    try {
-      // Request optional history permission first so Chrome preserves the user gesture
-      includeHistory = await ext.permissions.request({ permissions: ['history'] });
-    } catch {
-      includeHistory = false;
-    }
-  }
+  const shouldRequestHistory =
+    historySupported && !historyGranted && Boolean(ext.permissions?.request);
+
+  // Request optional history permission synchronously first to preserve the user gesture,
+  // and immediately dispatch SET_DATA_CONSENT so consent persists even if the popup closes
+  // while the native browser permission dialog is open.
+  const historyPermissionPromise: Promise<boolean> = shouldRequestHistory
+    ? Promise.resolve(ext.permissions.request({ permissions: ['history'] })).catch(() => false)
+    : Promise.resolve(historyGranted);
+
+  const initialConsentPromise = ext.runtime.sendMessage({
+    type: 'SET_DATA_CONSENT',
+    decision: 'granted',
+    includeHistory: historyGranted,
+  });
 
   try {
-    const res = await ext.runtime.sendMessage({
-      type: 'SET_DATA_CONSENT',
-      decision: 'granted',
-      includeHistory,
-    });
-    if (res?.ok) {
-      consentState = normalizeConsentState(res.consent);
-      historyGranted = Boolean(res.historyGranted);
-      if (isOnboardingPage) {
-        showOnboardingDoneView(true);
-      } else {
-        showMainView();
-        showFeedback('Connected to Helm Desktop over 127.0.0.1:13793.', 'success');
-      }
-    } else {
+    const [initialRes, includeHistory] = await Promise.all([
+      initialConsentPromise,
+      historyPermissionPromise,
+    ]);
+    if (!initialRes?.ok) {
       showConsentFeedback('Could not save consent preference. Please try again.', 'error');
+      return;
+    }
+
+    let finalConsent = normalizeConsentState(initialRes.consent);
+    let finalHistoryGranted = Boolean(initialRes.historyGranted);
+
+    if (includeHistory && !finalConsent.scopes.historyAndOnboarding) {
+      const historyRes = await ext.runtime.sendMessage({ type: 'HISTORY_PERMISSION_GRANTED' });
+      if (historyRes?.ok) {
+        finalConsent = normalizeConsentState(historyRes.consent);
+        finalHistoryGranted = Boolean(historyRes.historyGranted ?? true);
+      }
+    }
+
+    consentState = finalConsent;
+    historyGranted = finalHistoryGranted;
+    if (isOnboardingPage) {
+      showOnboardingDoneView(true);
+    } else {
+      showMainView();
+      showFeedback('Connected to Helm Desktop over 127.0.0.1:13793.', 'success');
     }
   } catch {
     showConsentFeedback('Could not reach Helm extension background service.', 'error');
@@ -432,11 +456,13 @@ form.addEventListener('submit', async (e) => {
 
 enableHistoryBtn.addEventListener('click', async () => {
   try {
-    const granted = await ext.permissions.request({ permissions: ['history'] });
+    const granted = historyGranted
+      ? true
+      : await ext.permissions.request({ permissions: ['history'] });
     if (granted) {
       const res = await ext.runtime.sendMessage({ type: 'HISTORY_PERMISSION_GRANTED' });
       if (res?.ok) {
-        historyGranted = true;
+        historyGranted = Boolean(res.historyGranted ?? true);
         consentState = normalizeConsentState(res.consent);
         updatePrivacyBar();
         showFeedback('History search enabled for Helm.', 'success');

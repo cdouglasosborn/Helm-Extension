@@ -48,13 +48,13 @@
   <main class="container">
     <section id="consent-screen" class="consent-screen hidden" aria-labelledby="consent-title">
       <div class="consent-eyebrow">Local-Only Privacy Disclosure</div>
-      <h1 id="consent-title" class="consent-title">Connect browser data to Helm Desktop?</h1>
+      <h1 id="consent-title" class="consent-title" tabindex="-1">Connect browser data to Helm Desktop?</h1>
       <p id="consent-subtitle" class="consent-subtitle">
         Before Helm reads any browsing data, review what is collected and choose whether to connect.
       </p>
       <div id="consent-status-pill" class="consent-status-pill hidden" role="status"></div>
 
-      <ul class="consent-list">
+      <ul class="consent-list" role="list">
         <li class="consent-item">
           <div class="consent-item-title">What Helm reads (only if you allow)</div>
           <div class="consent-item-body">
@@ -105,7 +105,7 @@
 
     <section id="onboarding-done" class="onboarding-done hidden" aria-live="polite">
       <div class="consent-eyebrow">Privacy Preference Saved</div>
-      <h1 id="onboarding-done-title" class="consent-title"></h1>
+      <h2 id="onboarding-done-title" class="consent-title" tabindex="-1"></h2>
       <p id="onboarding-done-body" class="consent-subtitle"></p>
       <div class="consent-actions">
         <button id="onboarding-close-btn" type="button" class="btn-primary">

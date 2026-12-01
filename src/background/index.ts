@@ -811,6 +811,44 @@ function detachHistoryListener(): void {
   historyListenerAttached = false;
 }
 
+async function enableHistoryScopeIfConsented(): Promise<{
+  ok: boolean;
+  consent: DataCollectionConsentState;
+  historyGranted: boolean;
+  error?: string;
+}> {
+  const consent = await getDataConsent();
+  if (!hasAffirmativeConsent(consent)) {
+    return {
+      ok: false,
+      consent,
+      historyGranted: await hasHistoryPermission(),
+      error: 'Affirmative consent is required before enabling history sync.',
+    };
+  }
+  const historyPerm = await hasHistoryPermission();
+  if (!historyPerm) {
+    return { ok: true, consent, historyGranted: false };
+  }
+  const alreadyEnabled = consent.scopes.historyAndOnboarding && historyListenerAttached;
+  const updatedConsent = consent.scopes.historyAndOnboarding
+    ? consent
+    : await saveDataConsent({
+        ...consent,
+        updatedAt: Date.now(),
+        scopes: {
+          ...consent.scopes,
+          historyAndOnboarding: true,
+        },
+      });
+  await attachHistoryListenerIfGranted();
+  if (!alreadyEnabled) {
+    await syncTabsAndHistory(true);
+    await collectAndSendOnboardingData();
+  }
+  return { ok: true, consent: updatedConsent, historyGranted: true };
+}
+
 // ==================== Lifecycle & Event Listeners ====================
 
 ext.runtime.onInstalled.addListener(async (details) => {
@@ -848,11 +886,7 @@ void attachHistoryListenerIfGranted();
 if (ext.permissions?.onAdded) {
   ext.permissions.onAdded.addListener(async (added) => {
     if (added.permissions?.includes('history')) {
-      const consent = await getDataConsent();
-      if (!canCollectHistoryAndOnboarding(consent)) return;
-      await attachHistoryListenerIfGranted();
-      await syncTabsAndHistory(true);
-      await collectAndSendOnboardingData();
+      await enableHistoryScopeIfConsented();
     }
   });
 }
@@ -1111,30 +1145,16 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         case 'HISTORY_PERMISSION_GRANTED': {
-          const consent = await getDataConsent();
-          if (!hasAffirmativeConsent(consent)) {
-            sendResponse({
-              ok: false,
-              error: 'Affirmative consent is required before enabling history sync.',
-            });
+          const result = await enableHistoryScopeIfConsented();
+          if (!result.ok) {
+            sendResponse({ ok: false, error: result.error });
             return;
           }
-          const historyPerm = await hasHistoryPermission();
-          let updatedConsent = consent;
-          if (historyPerm) {
-            updatedConsent = await saveDataConsent({
-              ...consent,
-              updatedAt: Date.now(),
-              scopes: {
-                ...consent.scopes,
-                historyAndOnboarding: true,
-              },
-            });
-            await attachHistoryListenerIfGranted();
-            await syncTabsAndHistory(true);
-            await collectAndSendOnboardingData();
-          }
-          sendResponse({ ok: true, consent: updatedConsent });
+          sendResponse({
+            ok: true,
+            consent: result.consent,
+            historyGranted: result.historyGranted,
+          });
           return;
         }
         case 'TOGGLE_BLOCK_DOMAIN': {

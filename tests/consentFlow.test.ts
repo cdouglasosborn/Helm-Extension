@@ -612,6 +612,68 @@ describe('Pre-collection affirmative consent gating in background service worker
     expect(calledPaths).not.toContain('/api/extension/onboarding-data');
     expect(harness.chromeMock.history.search).not.toHaveBeenCalled();
   });
+
+  it('upgrades history scope via permissions.onAdded if popup closes mid-prompt and avoids duplicate syncs', async () => {
+    const harness = createHarness({
+      historyPermissionGranted: false,
+    });
+
+    await import('../src/background/index');
+
+    const grantRes = await harness.sendMessage({
+      type: 'SET_DATA_CONSENT',
+      decision: 'granted',
+      includeHistory: false,
+    });
+    expect(grantRes.ok).toBe(true);
+    expect(harness.chromeMock.history.search).not.toHaveBeenCalled();
+    expect(harness.fetchCalls.some((c) => c.path === '/api/extension/onboarding-data')).toBe(false);
+
+    // Simulate user accepting Chrome's native permission dialog after popup unloaded
+    harness.historyPermissionGranted.value = true;
+    await harness.onPermissionAdded.emit({ permissions: ['history'] });
+
+    expect(harness.localStorage.store[STORAGE_DATA_CONSENT_KEY]).toMatchObject({
+      status: 'granted',
+      scopes: {
+        activeTabActivity: true,
+        tabsIndex: true,
+        historyAndOnboarding: true,
+      },
+    });
+    expect(harness.chromeMock.history.onVisited.addListener).toHaveBeenCalledTimes(1);
+    expect(harness.chromeMock.history.search).toHaveBeenCalled();
+    expect(harness.fetchCalls.filter((c) => c.path === '/api/extension/onboarding-data')).toHaveLength(1);
+
+    // Follow-up message from popup if still open must be idempotent
+    const historyRes = await harness.sendMessage({ type: 'HISTORY_PERMISSION_GRANTED' });
+    expect(historyRes.ok).toBe(true);
+    expect(historyRes.historyGranted).toBe(true);
+    expect(harness.fetchCalls.filter((c) => c.path === '/api/extension/onboarding-data')).toHaveLength(1);
+  });
+
+  it('keeps history and onboarding blocked if permissions.onAdded fires after user declined consent', async () => {
+    const harness = createHarness({
+      historyPermissionGranted: false,
+    });
+
+    await import('../src/background/index');
+
+    const declineRes = await harness.sendMessage({
+      type: 'SET_DATA_CONSENT',
+      decision: 'declined',
+    });
+    expect(declineRes.ok).toBe(true);
+
+    harness.historyPermissionGranted.value = true;
+    await harness.onPermissionAdded.emit({ permissions: ['history'] });
+
+    expect(harness.chromeMock.history.search).not.toHaveBeenCalled();
+    expect(harness.chromeMock.history.onVisited.addListener).not.toHaveBeenCalled();
+    const calledPaths = harness.fetchCalls.map((c) => c.path);
+    expect(calledPaths).not.toContain('/api/extension/index');
+    expect(calledPaths).not.toContain('/api/extension/onboarding-data');
+  });
 });
 
 describe('Popup consent disclosure UI (src/popup/popup.html)', () => {

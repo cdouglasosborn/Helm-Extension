@@ -46,72 +46,150 @@
   </header>
 
   <main class="container">
-    <form id="task-form" class="form">
-      <div class="field">
-        <label for="task-input" class="label">Save page as a focus task</label>
-        <input
-          id="task-input"
-          type="text"
-          class="input"
-          placeholder="Task title (~30m @today !high)"
-          autocomplete="off"
-          required
-        />
-        <div id="parsed-tokens" class="tokens"></div>
+    <section id="consent-screen" class="consent-screen hidden" aria-labelledby="consent-title">
+      <div class="consent-eyebrow">Local-Only Privacy Disclosure</div>
+      <h1 id="consent-title" class="consent-title" tabindex="-1">Connect browser data to Helm Desktop?</h1>
+      <p id="consent-subtitle" class="consent-subtitle">
+        Before Helm reads any browsing data, review what is collected and choose whether to connect.
+      </p>
+      <div id="consent-status-pill" class="consent-status-pill hidden" role="status"></div>
+
+      <ul class="consent-list" role="list">
+        <li class="consent-item">
+          <div class="consent-item-title">What Helm reads (only if you allow)</div>
+          <div class="consent-item-body">
+            Active tab domain for Browser Guard, open tabs for quick switching, optional 90-day browsing history search, and your top 50 visited sites to detect productivity tools during onboarding.
+          </div>
+        </li>
+        <li class="consent-item">
+          <div class="consent-item-title">Sent locally only (127.0.0.1:13793)</div>
+          <div class="consent-item-body">
+            Data is sent exclusively to your local Helm Desktop app on <code>127.0.0.1:13793</code>. It is never sold, never used for ads or profiling, and raw tabs/history never leave your computer.
+          </div>
+        </li>
+        <li class="consent-item">
+          <div class="consent-item-title">Revoke anytime</div>
+          <div class="consent-item-body">
+            Open this popup and click <strong>Manage &rarr; Revoke Consent &amp; Stop Sync</strong> (or remove optional permissions in your browser&rsquo;s extension settings).
+          </div>
+        </li>
+      </ul>
+
+      <p class="consent-fallback-note">
+        If you decline, Quick Add (save tasks manually), Browser Guard, and Calm Mode still work locally without tab, activity, or history indexing.
+      </p>
+
+      <div id="consent-actions-prompt" class="consent-actions">
+        <button id="consent-allow-btn" type="button" class="btn-primary">
+          Allow &amp; Connect
+        </button>
+        <button id="consent-decline-btn" type="button" class="btn-secondary">
+          Decline (Quick Add &amp; Blocker only)
+        </button>
+        <button id="consent-prompt-back-btn" type="button" class="btn-secondary hidden">
+          Back to Quick Add
+        </button>
       </div>
 
-      <div id="page-chip" class="page-chip hidden">
-        <span id="page-domain" class="page-domain"></span>
-        <span id="page-url" class="page-url"></span>
+      <div id="consent-actions-manage" class="consent-actions hidden">
+        <button id="consent-revoke-btn" type="button" class="btn-danger">
+          Revoke Consent &amp; Stop Sync
+        </button>
+        <button id="consent-back-btn" type="button" class="btn-secondary">
+          Back to Quick Add
+        </button>
       </div>
 
-      <div class="controls-row">
-        <div class="segmented" role="group" aria-label="Task bucket">
-          <button type="button" class="seg-btn active" data-bucket="today">Today</button>
-          <button type="button" class="seg-btn" data-bucket="tomorrow">Tomorrow</button>
-          <button type="button" class="seg-btn" data-bucket="backlog">Backlog</button>
+      <div id="consent-feedback" class="feedback hidden" role="status"></div>
+    </section>
+
+    <section id="onboarding-done" class="onboarding-done hidden" aria-live="polite">
+      <div class="consent-eyebrow">Privacy Preference Saved</div>
+      <h2 id="onboarding-done-title" class="consent-title" tabindex="-1"></h2>
+      <p id="onboarding-done-body" class="consent-subtitle"></p>
+      <div class="consent-actions">
+        <button id="onboarding-close-btn" type="button" class="btn-primary">
+          Close Tab
+        </button>
+        <button id="onboarding-review-btn" type="button" class="btn-secondary">
+          Review Privacy Settings
+        </button>
+      </div>
+    </section>
+
+    <div id="main-app" class="main-app hidden">
+      <form id="task-form" class="form">
+        <div class="field">
+          <label for="task-input" class="label">Save page as a focus task</label>
+          <input
+            id="task-input"
+            type="text"
+            class="input"
+            placeholder="Task title (~30m @today !high)"
+            autocomplete="off"
+            required
+          />
+          <div id="parsed-tokens" class="tokens"></div>
         </div>
+
+        <div id="page-chip" class="page-chip hidden">
+          <span id="page-domain" class="page-domain"></span>
+          <span id="page-url" class="page-url"></span>
+        </div>
+
+        <div class="controls-row">
+          <div class="segmented" role="group" aria-label="Task bucket">
+            <button type="button" class="seg-btn active" data-bucket="today">Today</button>
+            <button type="button" class="seg-btn" data-bucket="tomorrow">Tomorrow</button>
+            <button type="button" class="seg-btn" data-bucket="backlog">Backlog</button>
+          </div>
+        </div>
+
+        <div class="controls-row two-col">
+          <div class="segmented compact" role="group" aria-label="Duration">
+            <button type="button" class="dur-btn" data-duration="15">15m</button>
+            <button type="button" class="dur-btn active" data-duration="30">30m</button>
+            <button type="button" class="dur-btn" data-duration="45">45m</button>
+            <button type="button" class="dur-btn" data-duration="60">1h</button>
+          </div>
+          <div class="segmented compact" role="group" aria-label="Priority">
+            <button type="button" class="pri-btn" data-priority="low">Low</button>
+            <button type="button" class="pri-btn active" data-priority="medium">Med</button>
+            <button type="button" class="pri-btn" data-priority="high">High</button>
+          </div>
+        </div>
+
+        <button id="submit-btn" type="submit" class="btn-primary">
+          Add to Helm
+        </button>
+
+        <div id="feedback" class="feedback hidden" role="status"></div>
+      </form>
+
+      <div id="history-optin-row" class="optin-row hidden">
+        <span class="optin-text">Optional: search recent history from Helm</span>
+        <button id="enable-history-btn" type="button" class="btn-optin">
+          Enable
+        </button>
       </div>
 
-      <div class="controls-row two-col">
-        <div class="segmented compact" role="group" aria-label="Duration">
-          <button type="button" class="dur-btn" data-duration="15">15m</button>
-          <button type="button" class="dur-btn active" data-duration="30">30m</button>
-          <button type="button" class="dur-btn" data-duration="45">45m</button>
-          <button type="button" class="dur-btn" data-duration="60">1h</button>
-        </div>
-        <div class="segmented compact" role="group" aria-label="Priority">
-          <button type="button" class="pri-btn" data-priority="low">Low</button>
-          <button type="button" class="pri-btn active" data-priority="medium">Med</button>
-          <button type="button" class="pri-btn" data-priority="high">High</button>
-        </div>
+      <div id="privacy-bar" class="privacy-bar">
+        <span id="privacy-bar-text" class="privacy-bar-text"></span>
+        <button id="manage-privacy-btn" type="button" class="btn-link">Manage</button>
       </div>
 
-      <button id="submit-btn" type="submit" class="btn-primary">
-        Add to Helm
-      </button>
-
-      <div id="feedback" class="feedback hidden" role="status"></div>
-    </form>
-
-    <div id="history-optin-row" class="optin-row hidden">
-      <span class="optin-text">Optional: search recent history from Helm</span>
-      <button id="enable-history-btn" type="button" class="btn-optin">
-        Enable
-      </button>
+      <footer class="footer">
+        <button id="toggle-calm-btn" type="button" class="btn-footer hidden">
+          Calm Mode
+        </button>
+        <button id="toggle-block-btn" type="button" class="btn-footer hidden">
+          Block this site
+        </button>
+        <button id="open-helm-btn" type="button" class="btn-footer">
+          Open Helm
+        </button>
+      </footer>
     </div>
-
-    <footer class="footer">
-      <button id="toggle-calm-btn" type="button" class="btn-footer hidden">
-        Calm Mode
-      </button>
-      <button id="toggle-block-btn" type="button" class="btn-footer hidden">
-        Block this site
-      </button>
-      <button id="open-helm-btn" type="button" class="btn-footer">
-        Open Helm
-      </button>
-    </footer>
   </main>
   <script type="module" src="popup.js"></script>
 </body>

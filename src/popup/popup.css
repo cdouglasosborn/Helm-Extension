@@ -266,6 +266,29 @@ body {
   box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.2);
 }
 
+.input:focus-visible {
+  outline: 2px solid var(--primary-500);
+  outline-offset: 2px;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--primary-500);
+  outline-offset: 2px;
+}
+
+#consent-title:focus:not(:focus-visible),
+#onboarding-done-title:focus:not(:focus-visible) {
+  outline: none;
+}
+
+@media (forced-colors: active) {
+  .input:focus-visible,
+  button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 .tokens {
   display: flex;
   flex-wrap: wrap;
