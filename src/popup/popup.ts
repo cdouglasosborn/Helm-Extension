@@ -1,6 +1,16 @@
 import { getExtensionAppEnv } from '../shared/appEnv';
-import { detectBrowserName, getExtensionApi } from '../shared/browserApi';
-import type { CreateTaskFromExtensionPayload, TaskBucket, TaskPriority } from '../shared/protocol';
+import {
+  detectBrowserName,
+  getExtensionApi,
+  sendExtensionMessage,
+} from '../shared/browserApi';
+import {
+  HELM_DESKTOP_OFFLINE_MESSAGE,
+  type CreateTaskFromExtensionPayload,
+  type ExtensionCalmPlatform,
+  type TaskBucket,
+  type TaskPriority,
+} from '../shared/protocol';
 import { parseRapidTaskInput } from '../shared/taskParser';
 
 const ext = getExtensionApi();
@@ -11,7 +21,7 @@ let selectedPriority: TaskPriority = 'medium';
 let currentUrl: string | null = null;
 let currentDomain: string | null = null;
 let isDomainBlocked = false;
-let currentCalmPlatform: string | null = null;
+let currentCalmPlatform: ExtensionCalmPlatform | null = null;
 let isCalmEnabled = false;
 let isLockdownActive = false;
 let browserName: string = detectBrowserName();
@@ -23,6 +33,7 @@ const pageDomainEl = document.getElementById('page-domain') as HTMLSpanElement;
 const pageUrlEl = document.getElementById('page-url') as HTMLSpanElement;
 const connectionPill = document.getElementById('connection-pill') as HTMLDivElement;
 const connectionLabel = document.getElementById('connection-label') as HTMLSpanElement;
+const desktopOfflineBanner = document.getElementById('desktop-offline-banner') as HTMLDivElement | null;
 const envBadgeEl = document.getElementById('env-badge') as HTMLSpanElement | null;
 const submitBtn = document.getElementById('submit-btn') as HTMLButtonElement;
 const feedbackEl = document.getElementById('feedback') as HTMLDivElement;
@@ -36,6 +47,14 @@ const form = document.getElementById('task-form') as HTMLFormElement;
 function showFeedback(text: string, kind: 'success' | 'error'): void {
   feedbackEl.textContent = text;
   feedbackEl.className = `feedback ${kind}`;
+}
+
+function setDesktopConnectedUi(connected: boolean): void {
+  connectionPill.className = `status-pill ${connected ? 'connected' : 'disconnected'}`;
+  connectionLabel.textContent = connected ? 'Helm Active' : HELM_DESKTOP_OFFLINE_MESSAGE;
+  if (desktopOfflineBanner) {
+    desktopOfflineBanner.classList.toggle('hidden', connected);
+  }
 }
 
 function updateParsedPreview(): void {
@@ -93,14 +112,12 @@ function renderEnvBadge(): void {
 
 async function init(): Promise<void> {
   renderEnvBadge();
-  const res = await ext.runtime.sendMessage({ type: 'GET_POPUP_STATE' });
-  if (res?.ok) {
-    const connected = Boolean(res.connected);
-    if (typeof res.browserName === 'string' && res.browserName) {
+  const res = await sendExtensionMessage({ type: 'GET_POPUP_STATE' }, ext);
+  if (res.ok) {
+    setDesktopConnectedUi(Boolean(res.connected));
+    if (res.browserName) {
       browserName = res.browserName;
     }
-    connectionPill.className = `status-pill ${connected ? 'connected' : 'disconnected'}`;
-    connectionLabel.textContent = connected ? 'Helm Active' : 'Standalone Mode';
 
     if (res.historySupported && !res.historyGranted) {
       historyOptInRow.classList.remove('hidden');
@@ -121,10 +138,14 @@ async function init(): Promise<void> {
         pageChipEl.classList.remove('hidden');
       }
     }
-    isDomainBlocked = Boolean(res.blockStatus?.isProcrastinationSite);
+    isDomainBlocked = Boolean(res.blockStatus.isProcrastinationSite);
     isLockdownActive = Boolean(res.lockdownActive);
-    currentCalmPlatform = typeof res.calmPlatform === 'string' ? res.calmPlatform : null;
+    currentCalmPlatform = res.calmPlatform;
     isCalmEnabled = Boolean(res.calmPlatformEnabled);
+    updateBlockButtonLabel();
+    updateParsedPreview();
+  } else {
+    setDesktopConnectedUi(false);
     updateBlockButtonLabel();
     updateParsedPreview();
   }
@@ -183,15 +204,17 @@ form.addEventListener('submit', async (e) => {
     targetApp: hasAppToken ? parsed.targetApp : browserName,
   };
 
-  const res = await ext.runtime.sendMessage({ type: 'CREATE_TASK', payload });
+  const res = await sendExtensionMessage({ type: 'CREATE_TASK', payload }, ext);
   submitBtn.disabled = false;
 
-  if (res?.ok) {
+  if (res.ok) {
+    setDesktopConnectedUi(true);
     showFeedback(`Added to ${payload.bucket} in Helm!`, 'success');
     window.setTimeout(() => window.close(), 750);
   } else {
+    setDesktopConnectedUi(false);
     showFeedback(
-      'Helm desktop app is not running. Site blocking & Calm Mode still work standalone.',
+      `${HELM_DESKTOP_OFFLINE_MESSAGE}. Site blocking & Calm Mode still work standalone.`,
       'error',
     );
   }
@@ -202,7 +225,7 @@ enableHistoryBtn.addEventListener('click', async () => {
     const granted = await ext.permissions.request({ permissions: ['history'] });
     if (granted) {
       historyOptInRow.classList.add('hidden');
-      await ext.runtime.sendMessage({ type: 'HISTORY_PERMISSION_GRANTED' });
+      await sendExtensionMessage({ type: 'HISTORY_PERMISSION_GRANTED' }, ext);
       showFeedback('History search enabled for Helm.', 'success');
     } else {
       showFeedback('History access stays off. All other features work normally.', 'error');
@@ -214,12 +237,16 @@ enableHistoryBtn.addEventListener('click', async () => {
 
 toggleCalmBtn.addEventListener('click', async () => {
   if (!currentCalmPlatform) return;
-  const res = await ext.runtime.sendMessage({
-    type: 'TOGGLE_CALM_PLATFORM',
-    platform: currentCalmPlatform,
-  });
-  if (res?.ok) {
+  const res = await sendExtensionMessage(
+    {
+      type: 'TOGGLE_CALM_PLATFORM',
+      platform: currentCalmPlatform,
+    },
+    ext,
+  );
+  if (res.ok) {
     isCalmEnabled = Boolean(res.enabled);
+    setDesktopConnectedUi(res.syncedToDesktop);
     updateBlockButtonLabel();
     showFeedback(
       isCalmEnabled ? 'Calm Mode enabled for this site.' : 'Calm Mode disabled for this site.',
@@ -230,12 +257,16 @@ toggleCalmBtn.addEventListener('click', async () => {
 
 toggleBlockBtn.addEventListener('click', async () => {
   if (!currentDomain) return;
-  const res = await ext.runtime.sendMessage({
-    type: 'TOGGLE_BLOCK_DOMAIN',
-    domain: currentDomain,
-  });
-  if (res?.ok) {
+  const res = await sendExtensionMessage(
+    {
+      type: 'TOGGLE_BLOCK_DOMAIN',
+      domain: currentDomain,
+    },
+    ext,
+  );
+  if (res.ok) {
     isDomainBlocked = Boolean(res.blocked);
+    setDesktopConnectedUi(res.syncedToDesktop);
     updateBlockButtonLabel();
     showFeedback(
       isDomainBlocked
@@ -243,14 +274,22 @@ toggleBlockBtn.addEventListener('click', async () => {
         : `Removed ${currentDomain} from blocklist.`,
       'success',
     );
-  } else if (res?.error) {
+  } else if (res.error) {
     showFeedback(String(res.error), 'error');
   }
 });
 
 openHelmBtn.addEventListener('click', async () => {
-  await ext.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
-  window.close();
+  const res = await sendExtensionMessage({ type: 'FOCUS_HELM', closeTab: false }, ext);
+  if (res.ok) {
+    window.close();
+  } else {
+    setDesktopConnectedUi(false);
+    showFeedback(
+      `${HELM_DESKTOP_OFFLINE_MESSAGE}. Launch Helm Desktop to open it.`,
+      'error',
+    );
+  }
 });
 
 void init();

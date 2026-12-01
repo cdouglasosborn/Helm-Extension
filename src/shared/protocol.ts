@@ -1,7 +1,14 @@
 export const HELM_BRIDGE_BASE_URL = 'http://127.0.0.1:13793';
+export const HELM_BRIDGE_TIMEOUT_MS = 3000;
+export const HELM_DESKTOP_OFFLINE_MESSAGE = 'Helm Desktop not running';
 
 export type TaskBucket = 'today' | 'tomorrow' | 'backlog';
 export type TaskPriority = 'low' | 'medium' | 'high';
+export type BridgeFailureReason = 'timeout' | 'unreachable' | 'http_error' | 'invalid_json';
+
+export type BridgeFetchResult<T = unknown> =
+  | { ok: true; status: number; data?: T }
+  | { ok: false; status?: number; reason: BridgeFailureReason; error?: string };
 
 export interface BrowserTabEntry {
   tabId: number;
@@ -129,3 +136,90 @@ export interface SiteAccessOverride {
   mode: 'two_min' | 'dim' | 'unrestricted';
   expiresAt: number;
 }
+
+export type ExtensionCalmPlatform = keyof CalmModeConfig;
+
+export interface BlockStatusSnapshot {
+  domain: string | null;
+  isProcrastinationSite: boolean;
+  shouldBlock: boolean;
+  blockMode: ActiveBrowserActivity['blockMode'];
+  overrideExpiresAt: number | null;
+  windowReason: string | null;
+  lockdownActive: boolean;
+  lockdownUntilMs: number | null;
+  requireChallenge: boolean;
+  challengePhrase: string;
+  dailyBudgetMinutes: number | null;
+  dailyBudgetUsedSeconds: number;
+  dailyBudgetRemainingSeconds: number | null;
+  budgetExhausted: boolean;
+  calmModeCss: string | null;
+  calmPlatform: ExtensionCalmPlatform | null;
+  isBlockedShortRoute: boolean;
+  desktopConnected: boolean;
+}
+
+export interface PopupActiveTabInfo {
+  title: string;
+  url: string;
+  domain: string | null;
+}
+
+export interface PopupStateSnapshot {
+  ok: true;
+  connected: boolean;
+  browserName: string;
+  historySupported: boolean;
+  historyGranted: boolean;
+  tab: PopupActiveTabInfo | null;
+  blockStatus: BlockStatusSnapshot;
+  blocklistEnabled: boolean;
+  lockdownActive: boolean;
+  calmPlatform: ExtensionCalmPlatform | null;
+  calmPlatformEnabled: boolean;
+}
+
+/**
+ * Typed runtime messages sent from popup / content scripts to the MV3 service worker.
+ * All 127.0.0.1:13793 bridge HTTP calls must execute exclusively in the service worker
+ * in response to these messages (never directly from content scripts or popup pages).
+ */
+export type ExtensionRuntimeMessage =
+  | { type: 'GET_BLOCK_STATUS'; url?: string }
+  | { type: 'SET_SITE_OVERRIDE'; url?: string; mode: SiteAccessOverride['mode'] }
+  | { type: 'FOCUS_HELM'; closeTab?: boolean; fromBlocker?: boolean; url?: string }
+  | { type: 'CREATE_TASK'; payload: CreateTaskFromExtensionPayload }
+  | { type: 'GET_POPUP_STATE' }
+  | { type: 'HISTORY_PERMISSION_GRANTED' }
+  | { type: 'TOGGLE_BLOCK_DOMAIN'; domain: string }
+  | { type: 'TOGGLE_CALM_PLATFORM'; platform: ExtensionCalmPlatform };
+
+export interface ExtensionRuntimeResponseMap {
+  GET_BLOCK_STATUS: ({ ok: true } & BlockStatusSnapshot) | { ok: false; error?: string };
+  SET_SITE_OVERRIDE: { ok: true; override: SiteAccessOverride } | { ok: false; error?: string };
+  FOCUS_HELM:
+    | { ok: true; desktopReachable: true }
+    | { ok: false; desktopReachable: false; reason?: BridgeFailureReason; error?: string };
+  CREATE_TASK:
+    | { ok: true; desktopReachable: true; data?: unknown }
+    | { ok: false; desktopReachable: false; reason?: BridgeFailureReason; error?: string };
+  GET_POPUP_STATE: PopupStateSnapshot | { ok: false; error?: string };
+  HISTORY_PERMISSION_GRANTED: { ok: boolean; error?: string };
+  TOGGLE_BLOCK_DOMAIN:
+    | { ok: true; blocked: boolean; syncedToDesktop: boolean }
+    | { ok: false; error?: string };
+  TOGGLE_CALM_PLATFORM:
+    | { ok: true; enabled: boolean; syncedToDesktop: boolean }
+    | { ok: false; error?: string };
+}
+
+export type ExtensionRuntimeResponse<T extends ExtensionRuntimeMessage['type']> =
+  ExtensionRuntimeResponseMap[T];
+
+/**
+ * Typed messages pushed from the MV3 service worker to tab content scripts.
+ */
+export type ExtensionTabMessage =
+  | { type: 'RECHECK_BLOCK_STATUS' }
+  | { type: 'BLOCKLIST_UPDATED'; config: ExtensionBlocklistConfig };
