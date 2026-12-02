@@ -1,4 +1,11 @@
 import { getBridgeBaseUrl } from './appEnv';
+import type { DataCollectionConsentState } from './consent';
+
+export type {
+  DataCollectionConsentScopes,
+  DataCollectionConsentState,
+  DataCollectionConsentStatus,
+} from './consent';
 
 export const HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
 export const HELM_BRIDGE_TIMEOUT_MS = 3000;
@@ -171,6 +178,7 @@ export interface PopupActiveTabInfo {
 export interface PopupStateSnapshot {
   ok: true;
   connected: boolean;
+  consent: DataCollectionConsentState;
   browserName: string;
   historySupported: boolean;
   historyGranted: boolean;
@@ -192,6 +200,8 @@ export type ExtensionRuntimeMessage =
   | { type: 'SET_SITE_OVERRIDE'; url?: string; mode: SiteAccessOverride['mode'] }
   | { type: 'FOCUS_HELM'; closeTab?: boolean; fromBlocker?: boolean; url?: string }
   | { type: 'CREATE_TASK'; payload: CreateTaskFromExtensionPayload }
+  | { type: 'GET_DATA_CONSENT' }
+  | { type: 'SET_DATA_CONSENT'; decision: 'granted' | 'declined'; includeHistory?: boolean }
   | { type: 'GET_POPUP_STATE' }
   | { type: 'HISTORY_PERMISSION_GRANTED' }
   | { type: 'TOGGLE_BLOCK_DOMAIN'; domain: string }
@@ -206,8 +216,21 @@ export interface ExtensionRuntimeResponseMap {
   CREATE_TASK:
     | { ok: true; desktopReachable: true; data?: unknown }
     | { ok: false; desktopReachable: false; reason?: BridgeFailureReason; error?: string };
+  GET_DATA_CONSENT:
+    | {
+        ok: true;
+        consent: DataCollectionConsentState;
+        historySupported: boolean;
+        historyGranted: boolean;
+      }
+    | { ok: false; error?: string };
+  SET_DATA_CONSENT:
+    | { ok: true; consent: DataCollectionConsentState; historyGranted: boolean }
+    | { ok: false; error?: string };
   GET_POPUP_STATE: PopupStateSnapshot | { ok: false; error?: string };
-  HISTORY_PERMISSION_GRANTED: { ok: boolean; error?: string };
+  HISTORY_PERMISSION_GRANTED:
+    | { ok: true; consent: DataCollectionConsentState; historyGranted: boolean }
+    | { ok: false; error?: string };
   TOGGLE_BLOCK_DOMAIN:
     | { ok: true; blocked: boolean; syncedToDesktop: boolean }
     | { ok: false; error?: string };

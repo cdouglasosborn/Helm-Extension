@@ -40,13 +40,14 @@ KEY FEATURES
 • Works Standalone or with Helm Desktop — Distraction blocking and Calm Mode work immediately in your browser even when the Helm desktop app is not running.
 
 HOW TO USE
-1. Click the Helm icon in your browser toolbar (or press Alt+Shift+H).
-2. Click "Block this site" to immediately guard any distracting domain, or toggle "Calm Mode" on supported sites.
-3. With the Helm desktop app running, type or edit the page title and click "Add to Helm" to save the webpage as a task.
-4. (Optional) Click "Enable" next to History Search in the popup if you want Helm to search your recent browsing history locally.
+1. On install (or when first opening the Helm popup), review the local-only data disclosure and click "Allow & Connect" to enable tab switching and optional history search, or click "Decline (Quick Add & Blocker only)" to stay strictly local.
+2. Click the Helm icon in your browser toolbar (or press Alt+Shift+H) anytime.
+3. Click "Block this site" to immediately guard any distracting domain, or toggle "Calm Mode" on supported sites.
+4. With the Helm desktop app running, type or edit the page title and click "Add to Helm" to save the webpage as a task.
+5. (Optional) Click "Enable" next to History Search in the popup if you want Helm to search your recent browsing history locally, or click "Manage / Revoke" in the popup to stop sync anytime.
 
 PRIVACY
-Your browsing data stays on your device. This extension communicates only with your local Helm desktop application on your own computer — never with external third-party servers, advertisers, or analytics providers. Browser history access is strictly opt-in and off by default. Raw browsing history and open tabs are never uploaded to the cloud; saved tasks and daily per-domain focus stats only sync across your own devices if you explicitly enable encrypted Cloud Sync in Helm Desktop. Read the full policy at https://www.helmplanner.com/privacy.html.
+Your browsing data stays on your device. Before any tab, active-domain, or history data is read, Helm presents a prominent disclosure and waits for your affirmative consent ("Allow & Connect"). This extension communicates only with your local Helm desktop application on your own computer — never with external third-party servers, advertisers, or analytics providers. Browser history access is strictly opt-in and off by default, and you can revoke consent anytime from the popup. Raw browsing history and open tabs are never uploaded to the cloud; saved tasks and daily per-domain focus stats only sync across your own devices if you explicitly enable encrypted Cloud Sync in Helm Desktop. Read the full policy at https://www.helmplanner.com/privacy.html.
 
 PERMISSIONS EXPLAINED
 • Tabs & Windows — Lets you switch to open tabs from Helm and detects when you visit a site on your personal blocklist.
@@ -109,11 +110,11 @@ Guards distracting websites and connects your browser tabs to your local Helm fo
 
 | Permission | Manifest Section | Exact Justification to Paste in CWS Dashboard |
 |---|---|---|
-| `tabs` | `permissions` | Reads open tab titles and URLs so the extension can detect when the user navigates to a domain on their personal blocklist, capture the active page title/URL when the user clicks the toolbar icon to save a task, allow switching to open tabs from the local Helm desktop app, and automatically close completed local Helm sign-in callback tabs. |
-| `storage` | `permissions` | Stores the user's personal blocklist, Calm Mode preferences, temporary 2-minute/dim-mode passes, daily distraction budget usage, and local connection state on-device. |
-| `alarms` | `permissions` | Schedules periodic local sync with the Helm desktop app, flushes local focus-time summaries, and automatically re-enables site blocking when a user's 2-minute pass expires. |
+| `tabs` | `permissions` | After the user grants affirmative consent on the pre-collection disclosure screen, reads open tab titles and URLs so the extension can detect when the user navigates to a domain on their personal blocklist, capture the active page title/URL when the user clicks the toolbar icon to save a task, allow switching to open tabs from the local Helm desktop app, and automatically close completed local Helm sign-in callback tabs. |
+| `storage` | `permissions` | Stores the user's explicit data-collection consent decision, personal blocklist, Calm Mode preferences, temporary 2-minute/dim-mode passes, daily distraction budget usage, and local connection state on-device. |
+| `alarms` | `permissions` | Schedules periodic local sync with the Helm desktop app (only when consent is granted), flushes local focus-time summaries, and automatically re-enables site blocking when a user's 2-minute pass expires. |
 | `idle` | `permissions` | Checks whether the user is actively using the browser or idle/away so daily distraction budget timers only count active browsing time and pause when the user steps away. |
-| `history` | `optional_permissions` | Strictly optional and disabled by default. Requested only when the user explicitly clicks "Enable" in the extension popup so they can search recently visited pages locally from their Helm desktop app and receive local onboarding suggestions for websites they frequently visit. |
+| `history` | `optional_permissions` | Strictly optional and disabled by default. Requested only after affirmative user consent when the user clicks "Allow & Connect" or "Enable" in the extension popup so they can search recently visited pages locally from their Helm desktop app and receive local onboarding suggestions for websites they frequently visit. |
 | `http://127.0.0.1:13793/*` | `host_permissions` | Allows the extension to communicate exclusively with the user's locally running Helm desktop application over the loopback interface (127.0.0.1) to sync blocklist settings, open tabs, and user-created tasks. No external servers are contacted. |
 | `http://*/*`, `https://*/*` | `content_scripts` (Host Permissions Justification) | Required because users can add any custom website to their personal blocklist or allowlist. The content script checks whether the current URL matches the user's blocklist or Calm Mode settings and, only when matched, displays the Captain Pip distraction guard overlay or applies CSS to hide distracting feeds. It never reads form inputs, credentials, or private page content. |
 
@@ -167,13 +168,18 @@ https://www.helmplanner.com/privacy.html
 ```text
 This extension works both standalone in Chrome and as a companion to the Helm desktop app (via local loopback http://127.0.0.1:13793).
 
+Pre-Collection Disclosure & Consent Verification:
+1. On fresh install, an onboarding consent disclosure opens automatically (`popup/popup.html?onboarding=1`) explaining what data can be read (90-day history search, active tab domain for Browser Guard, top 50 visited sites for productivity tool detection), that data goes only to local Helm Desktop on 127.0.0.1:13793 and is never sold, and how to revoke anytime.
+2. Zero browsing history, tab index, onboarding, or activity collection occurs before the user clicks "Allow & Connect".
+3. Click "Decline (Quick Add & Blocker only)" to verify local-only mode, or click "Allow & Connect" to verify the optional `history` permission prompt and connection flow. You can switch or revoke anytime via "Manage / Revoke" -> "Revoke Consent & Stop Sync" in the popup.
+
 How to test WITHOUT the Helm desktop app (Standalone Mode):
 1. Navigate to any standard webpage (for example, https://example.com or https://www.youtube.com).
-2. Click the Helm toolbar icon (or press Alt+Shift+H). The popup will open and display "Standalone Mode".
+2. Click the Helm toolbar icon (or press Alt+Shift+H). If you have not yet chosen on the disclosure screen, click "Decline (Quick Add & Blocker only)" (or "Allow & Connect") to reach the main popup, which displays "Standalone Mode".
 3. Click "Block this site" in the popup footer. The Captain Pip distraction guard overlay immediately appears on the webpage with options to take a 2-minute pass, enable Dim black & white mode, or continue unrestricted.
 4. Click "Dim black & white" to verify the grayscale dim filter and floating bottom-right pill, or click "Access for 2 minutes" to verify the live countdown pill.
 5. On YouTube, X, LinkedIn, or Reddit, click "Calm Mode" in the popup footer to toggle feed-hiding CSS on and off.
-6. (Optional) Click "Enable" next to "Optional: search recent history from Helm" in the popup to verify the runtime optional permission prompt for `history`.
+6. (Optional) Click "Review & Enable" -> "Allow & Connect" (or "Enable" next to "Optional: search recent history from Helm") in the popup to verify the runtime optional permission prompt for `history`, and "Manage / Revoke" -> "Revoke Consent & Stop Sync" to verify revocation.
 
 Note on Task Capture:
 Clicking "Add to Helm" sends the task to the user's locally running Helm desktop app on 127.0.0.1:13793. When the desktop app is not running, the popup displays a clear message noting that Helm desktop is offline while standalone blocking and Calm Mode continue working normally.
@@ -215,4 +221,5 @@ Before uploading to the Chrome Web Store:
 
 | Version | Date | Changes | Status |
 |---|---|---|---|
+| 1.0.0 | 2026-12-01 | Added pre-collection local-only disclosure and affirmative consent gate (`Allow & Connect`, `Decline`, and `Manage / Revoke -> Revoke Consent & Stop Sync`) before reading history, open tabs, active-tab activity, or onboarding top-50 sites. | Ready for Submission |
 | 1.0.0 | 2026-11-28 | Initial CWS-compliant cross-browser release: standalone + Helm-synced distraction guard, Calm Mode, quick task capture, opt-in local history search, removed LinkedIn scraping & unused permissions, added Chrome/Edge/Firefox/Safari build targets. | Ready for Submission |
