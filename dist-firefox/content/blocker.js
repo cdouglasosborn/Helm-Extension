@@ -588,6 +588,20 @@
         .breathing-ring-copy { display: none !important; }
         .breathing-mode-ring .breathing-linear-wrap { display: flex !important; }
       }
+      @media (forced-colors: active) {
+        .breathing-ring {
+          forced-color-adjust: none;
+          border-color: Highlight;
+          background: Canvas;
+        }
+        .breathing-linear-track {
+          border: 1px solid CanvasText;
+        }
+        .breathing-linear-fill {
+          forced-color-adjust: none;
+          background: Highlight;
+        }
+      }
       .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       .btn-secondary {
         background: rgba(255, 255, 255, 0.06);
@@ -687,6 +701,7 @@
               aria-valuemin="0"
               aria-valuemax="100"
               aria-valuenow="0"
+              aria-valuetext="${initialGate.cueText}"
             >
               ${initialGate.visualMode === "ring" ? `
                 <div class="breathing-ring-shell" aria-hidden="true">
@@ -779,6 +794,10 @@
         if (gateEl) {
           gateEl.dataset.phase = snap.phase;
           gateEl.setAttribute("aria-valuenow", String(Math.round(snap.progress * 100)));
+          gateEl.setAttribute(
+            "aria-valuetext",
+            snap.isLocked ? snap.cueText : "Bypass options unlocked"
+          );
         }
         if (linearFillEl) {
           linearFillEl.style.transform = `scaleX(${snap.progress.toFixed(4)})`;
