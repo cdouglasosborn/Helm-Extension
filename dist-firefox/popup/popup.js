@@ -1870,6 +1870,11 @@ var DEFAULT_UX_PREFERENCES = {
   standingRules: []
 };
 
+// ../../packages/core/src/domain/integrations.ts
+var TIER1_SYNC_SLA_MS = 15 * 60 * 1e3;
+var DEFAULT_SYNC_SLA_MS = 60 * 60 * 1e3;
+var DEGRADED_ESCALATION_MS = 30 * 60 * 1e3;
+
 // ../../packages/core/src/domain/taskParser.ts
 function toLocalDateKey(date = /* @__PURE__ */ new Date()) {
   return format(date, "yyyy-MM-dd");
