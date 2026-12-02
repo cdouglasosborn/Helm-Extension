@@ -137,4 +137,32 @@ describe('Sad Pip action gating & visibility rules', () => {
     expect(offlineState.showStuckButton).toBe(false);
     expect(offlineState.loadHelmDisabled).toBe(false);
   });
+
+  it('hides bypass section during Lockdown and Shorts Guard while keeping immediate focus actions', () => {
+    const lockdownState = computeSadPipActionState({
+      lockdownActive: true,
+      isShortsGuard: false,
+      budgetExhausted: false,
+      focusActive: true,
+      desktopConnected: true,
+      gateLocked: false,
+    });
+    expect(lockdownState.showBypassSection).toBe(false);
+    expect(lockdownState.showUnrestrictedButton).toBe(false);
+    expect(lockdownState.loadHelmDisabled).toBe(false);
+    expect(lockdownState.stuckDisabled).toBe(false);
+    expect(lockdownState.showStuckButton).toBe(true);
+
+    const shortsState = computeSadPipActionState({
+      lockdownActive: false,
+      isShortsGuard: true,
+      budgetExhausted: false,
+      focusActive: false,
+      desktopConnected: true,
+      gateLocked: false,
+    });
+    expect(shortsState.showBypassSection).toBe(false);
+    expect(shortsState.showUnrestrictedButton).toBe(false);
+    expect(shortsState.loadHelmDisabled).toBe(false);
+  });
 });

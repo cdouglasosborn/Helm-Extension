@@ -25,35 +25,6 @@ function detectBrowserName(userAgent = typeof navigator !== "undefined" ? naviga
   return "Browser";
 }
 
-// ../../../../../../../Projects/Helm/packages/core/src/domain/types.ts
-var DEFAULT_PRIMARY_COLOR = "#7c3aed";
-var DEFAULT_UX_PREFERENCES = {
-  pipMode: "full",
-  showCircleStrip: false,
-  showMonetaryRoi: true,
-  dailyCapacityMinutes: 360,
-  peakFocusStartMinutes: null,
-  peakFocusEndMinutes: null,
-  primaryColor: DEFAULT_PRIMARY_COLOR,
-  wrapUpReminderEnabled: true,
-  wrapUpReminderMinutes: 16 * 60 + 55,
-  weeklyReviewReminderEnabled: true,
-  weeklyReviewReminderDay: 5,
-  weeklyReviewReminderMinutes: 16 * 60 + 55,
-  streakEnabled: true,
-  comboMultiplierEnabled: true,
-  soundEffectsEnabled: true,
-  pipNotificationsEnabled: true,
-  personalBestsEnabled: true,
-  showTimeSavedPill: true,
-  showDailyCapacity: true,
-  showDailyHacks: true,
-  showDailyRituals: true,
-  showTwoMinuteStart: true,
-  defaultTaskDurationMinutes: 30,
-  goalDefaultDurations: {}
-};
-
 // ../../../../../../../Projects/Helm/node_modules/date-fns/constants.js
 var daysInYear = 365.2425;
 var maxTime = Math.pow(10, 8) * 24 * 60 * 60 * 1e3;
@@ -1809,6 +1780,91 @@ function validateTimezone(_hours, minutes) {
   return minutes >= 0 && minutes <= 59;
 }
 
+// ../../../../../../../Projects/Helm/packages/core/src/domain/calendarMath.ts
+var PIXELS_PER_HOUR = 66;
+var PIXELS_PER_MINUTE = PIXELS_PER_HOUR / 60;
+var TOTAL_DAY_MINUTES = 24 * 60;
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/standingRules.ts
+var DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5];
+var DEFAULT_WORKDAY_START_MINUTES = 9 * 60;
+var DEFAULT_WORKDAY_END_MINUTES = 18 * 60;
+var STANDING_RULE_PRESETS = [
+  {
+    id: "rule-no-deep-work-16",
+    label: "No deep work after 16:00",
+    kind: "no_deep_work_after",
+    enabled: true,
+    startMinutes: 16 * 60
+  },
+  {
+    id: "rule-buffer-15",
+    label: "Keep 15m buffer between blocks",
+    kind: "min_buffer_minutes",
+    enabled: true,
+    bufferMinutes: 15
+  },
+  {
+    id: "rule-protect-peak",
+    label: "Protect Peak Focus Window",
+    kind: "protect_peak_focus",
+    enabled: true
+  },
+  {
+    id: "rule-lunch-12",
+    label: "Keep lunch free 12:00\u201313:00",
+    kind: "protect_window",
+    enabled: true,
+    startMinutes: 12 * 60,
+    endMinutes: 13 * 60
+  },
+  {
+    id: "rule-no-tasks-before-0930",
+    label: "No tasks before 09:30",
+    kind: "no_tasks_before",
+    enabled: true,
+    startMinutes: 9 * 60 + 30
+  }
+];
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/types.ts
+var DEFAULT_PRIMARY_COLOR = "#7c3aed";
+var DEFAULT_UX_PREFERENCES = {
+  pipMode: "full",
+  showCircleStrip: false,
+  showMonetaryRoi: true,
+  dailyCapacityMinutes: 360,
+  peakFocusStartMinutes: null,
+  peakFocusEndMinutes: null,
+  primaryColor: DEFAULT_PRIMARY_COLOR,
+  wrapUpReminderEnabled: true,
+  wrapUpReminderMinutes: 16 * 60 + 55,
+  weeklyReviewReminderEnabled: true,
+  weeklyReviewReminderDay: 5,
+  weeklyReviewReminderMinutes: 16 * 60 + 55,
+  streakEnabled: true,
+  comboMultiplierEnabled: true,
+  soundEffectsEnabled: true,
+  pipNotificationsEnabled: true,
+  personalBestsEnabled: true,
+  showTimeSavedPill: true,
+  showDailyCapacity: true,
+  showDailyHacks: true,
+  showDailyRituals: true,
+  showTwoMinuteStart: true,
+  defaultTaskDurationMinutes: 30,
+  goalDefaultDurations: {},
+  miniModeStyle: "both",
+  trayTitleFormat: "icon_time_title",
+  autoEnterFocusView: false,
+  requireHoldToStartFocus: false,
+  fullScreenRituals: false,
+  workDays: [...DEFAULT_WORK_DAYS],
+  workdayStartMinutes: DEFAULT_WORKDAY_START_MINUTES,
+  workdayEndMinutes: DEFAULT_WORKDAY_END_MINUTES,
+  standingRules: []
+};
+
 // ../../../../../../../Projects/Helm/packages/core/src/domain/taskParser.ts
 function toLocalDateKey(date = /* @__PURE__ */ new Date()) {
   return format(date, "yyyy-MM-dd");
@@ -2071,110 +2127,158 @@ var IMPERATIVE_TASK_VERBS = [
 ];
 var VERB_PATTERN = IMPERATIVE_TASK_VERBS.map((v) => v.replace(/\s+/g, "\\s+")).join("|");
 
-// ../../../../../../../Projects/Helm/packages/core/src/domain/calendarMath.ts
-var PIXELS_PER_HOUR = 66;
-var PIXELS_PER_MINUTE = PIXELS_PER_HOUR / 60;
-var TOTAL_DAY_MINUTES = 24 * 60;
-
-// ../../../../../../../Projects/Helm/packages/core/src/domain/autoScheduler.ts
-var DEFAULT_WORKDAY_START = 9 * 60;
-var DEFAULT_WORKDAY_END = 18 * 60;
-var DEFAULT_EXTENDED_END = 22 * 60;
-
-// ../../../../../../../Projects/Helm/packages/core/src/domain/replanMath.ts
-var DEFAULT_REPLAN_WORKDAY_END = 18 * 60;
-
-// ../../../../../../../Projects/Helm/packages/core/src/domain/quickStart.ts
-var QUICK_START_STEPS = [
+// ../../../../../../../Projects/Helm/packages/core/src/domain/timeSlotFrames.ts
+var TIME_SLOT_FRAME_PRESETS = [
   {
-    day: 1,
-    id: "two_min_start",
-    title: "Take a 2-minute start",
-    valueHook: "Beat inertia without a full plan\u2014run one short focus block in Mini and see Focus ROI in action.",
-    ctaLabel: "Start 2m block",
-    organicLabel: "2-Minute Start"
+    id: "deep-work",
+    title: "Deep Work",
+    category: "deep_work",
+    color: "#6366f1",
+    startMinutes: 9 * 60,
+    durationMinutes: 120,
+    recurrence: "workdays"
   },
   {
-    day: 2,
-    id: "calendar_sync",
-    title: "Bring in your calendar",
-    valueHook: "See meetings beside your tasks so your daily plan reflects real availability, not guesswork.",
-    ctaLabel: "Connect Calendar",
-    organicLabel: "Calendar Sync"
+    id: "admin-inbox",
+    title: "Admin & Inbox",
+    category: "admin",
+    color: "#0d9488",
+    startMinutes: 11 * 60 + 30,
+    durationMinutes: 60,
+    recurrence: "workdays"
   },
   {
-    day: 3,
-    id: "todays_load",
-    title: "Check Today's load",
-    valueHook: "Spot an overbooked day early and trim what doesn't fit with one-click Lighten Today.",
-    ctaLabel: "Review Today's load",
-    organicLabel: "Today's Load"
+    id: "comms",
+    title: "Comms",
+    category: "comms",
+    color: "#d97706",
+    startMinutes: 15 * 60,
+    durationMinutes: 60,
+    recurrence: "workdays"
   },
   {
-    day: 4,
-    id: "wrap_up_day",
-    title: "Close out with Wrap Up Day",
-    valueHook: "Spend 60 seconds reviewing what got done and rolling leftovers cleanly to tomorrow (\u2318 \u21E7 E).",
-    ctaLabel: "Try Wrap Up",
-    organicLabel: "Wrap Up Day"
-  },
-  {
-    day: 5,
-    id: "preview_auto_add",
-    title: "Preview Auto Add",
-    valueHook: "Let Helm place unscheduled tasks into open slots\u2014with a full preview before anything moves.",
-    ctaLabel: "Preview Auto Add",
-    organicLabel: "Auto Add"
-  },
-  {
-    day: 6,
-    id: "browser_guard",
-    title: "Guard your browser habits",
-    valueHook: "Pair the Chrome Extension and review your top 50 sites to block distractions in one click.",
-    ctaLabel: "Review Top 50 sites",
-    organicLabel: "Browser Guard"
-  },
-  {
-    day: 7,
-    id: "weekly_patterns",
-    title: "Read your Weekly Patterns",
-    valueHook: "Your first week of local focus data is ready\u2014see your Peak Focus Window and estimation drift.",
-    ctaLabel: "Open Weekly Patterns",
-    organicLabel: "Weekly Patterns"
-  },
-  {
-    day: 8,
-    id: "voice_capture",
-    title: "Clear your head by voice",
-    valueHook: "Speak tasks out loud (\u2318 \u21E7 V) and let Helm turn messy thoughts into structured blocks.",
-    ctaLabel: "Try Voice Capture",
-    organicLabel: "Voice Capture"
-  },
-  {
-    day: 9,
-    id: "seasons",
-    title: "Anchor work to Seasons",
-    valueHook: "Tag tasks with ^slug to see how much weekly focus goes toward your top 3 quarterly goals.",
-    ctaLabel: "Set a Season",
-    organicLabel: "Seasons"
-  },
-  {
-    day: 10,
-    id: "local_mcp",
-    title: "Connect Local MCP",
-    valueHook: "Give AI tools like Claude or Cursor direct access to your local-first tasks and schedule.",
-    ctaLabel: "Enable Local MCP",
-    organicLabel: "Local MCP"
+    id: "general-focus",
+    title: "General Focus",
+    category: "general",
+    color: "#64748b",
+    startMinutes: 13 * 60 + 30,
+    durationMinutes: 90,
+    recurrence: "workdays"
   }
 ];
-var QUICK_START_TOTAL_DAYS = QUICK_START_STEPS.length;
+
+// ../../../../../../../Projects/Helm/packages/core/src/domain/milestones.ts
+var CAPTAIN_PIP_MILESTONES = [
+  // Time Reclaimed
+  {
+    id: "time_1h",
+    category: "time_reclaimed",
+    title: "First 1 Hour Saved",
+    description: "Reclaimed your first full hour through intentional timeboxing and focus.",
+    pipSpeech: "Woof! Your first full hour reclaimed \u2014 calm, steady momentum.",
+    tier: "free",
+    targetSeconds: 3600,
+    sortOrder: 0
+  },
+  {
+    id: "time_10h",
+    category: "time_reclaimed",
+    title: "10 Hours Reclaimed",
+    description: "Reclaimed 10 real hours from friction and context switching.",
+    pipSpeech: "10 hours back on your compass! That is more than a whole workday saved.",
+    tier: "free",
+    targetSeconds: 36e3,
+    sortOrder: 1
+  },
+  {
+    id: "time_50h",
+    category: "time_reclaimed",
+    title: "50 Hours Reclaimed",
+    description: "Reclaimed 50 real hours across focus blocks, habits, and planning.",
+    pipSpeech: "50 hours reclaimed! Quiet consistency really compounds.",
+    tier: "free",
+    targetSeconds: 18e4,
+    sortOrder: 2
+  },
+  {
+    id: "time_100h",
+    category: "time_reclaimed",
+    title: "100 Hours Reclaimed",
+    description: "Reclaimed 100 real hours of deep, deliberate work.",
+    pipSpeech: "100 hours reclaimed, Captain! Smooth seas and focused sails.",
+    tier: "free",
+    targetSeconds: 36e4,
+    sortOrder: 3
+  },
+  // Focus Craft
+  {
+    id: "first_two_minute_warmup",
+    category: "focus_craft",
+    title: "First 2-Minute Warm-Up",
+    description: "Started a low-friction 2-minute warm-up to overcome starting inertia.",
+    pipSpeech: "Starting small counts big \u2014 nicely launched with a 2-minute warm-up!",
+    tier: "free",
+    sortOrder: 4
+  },
+  {
+    id: "flow_chain_2x",
+    category: "focus_craft",
+    title: "Flow Chain 2.0\xD7 Unlocked",
+    description: "Held uninterrupted deep focus long enough to reach a 2.0\xD7 Flow Chain.",
+    pipSpeech: "Smooth sailing in deep focus \u2014 you unlocked a 2.0\xD7 Flow Chain!",
+    tier: "free",
+    sortOrder: 5
+  },
+  {
+    id: "first_streak_freeze",
+    category: "focus_craft",
+    title: "First Streak Freeze Earned (5-day consistency)",
+    description: "Built 5 steady focus days to bank a guilt-free Streak Freeze.",
+    pipSpeech: "5 steady days earned you a Streak Freeze \u2014 rest when you need it!",
+    tier: "free",
+    sortOrder: 6
+  },
+  // Resilience & Boundaries
+  {
+    id: "first_sad_pip_redirect",
+    category: "resilience_boundaries",
+    title: "First Sad Pip Redirect (+2m saved)",
+    description: "Steered back to Helm from a distracting site and banked +2m saved.",
+    pipSpeech: "You caught the drift and steered right back \u2014 +2m reclaimed!",
+    tier: "free",
+    sortOrder: 7
+  },
+  {
+    id: "protected_peak_window",
+    category: "resilience_boundaries",
+    title: "Protected Peak Focus Window",
+    description: "Protected your highest-energy focus window for Auto Add and Replan.",
+    pipSpeech: "Peak Focus Window protected \u2014 your best hours now belong to what matters.",
+    tier: "pro",
+    proFeature: "pattern_coach",
+    sortOrder: 8
+  },
+  {
+    id: "clean_begin_again_reset",
+    category: "resilience_boundaries",
+    title: "Clean Begin Again Reset",
+    description: "Cleared carry-over or replanned your day calmly without guilt.",
+    pipSpeech: "Fresh compass, zero guilt \u2014 love a clean Begin Again reset.",
+    tier: "free",
+    sortOrder: 9
+  }
+];
+var MILESTONE_BY_ID = new Map(
+  CAPTAIN_PIP_MILESTONES.map((m) => [m.id, m])
+);
 
 // ../../../../../../../Projects/Helm/packages/core/src/domain/pipTypes.ts
 var PIP_HISTORY_WINDOW_MS = 20 * 60 * 1e3;
 
 // ../../../../../../../Projects/Helm/packages/core/src/domain/proFeatures.ts
-var FREE_INTEGRATION_LIMIT = 3;
-var FREE_TWO_WAY_SYNC_LIMIT = 3;
+var FREE_PRIMARY_CALENDAR_LIMIT = 1;
+var FREE_TASK_IMPORT_LIMIT = 2;
+var FREE_INTEGRATION_LIMIT = FREE_PRIMARY_CALENDAR_LIMIT + FREE_TASK_IMPORT_LIMIT;
 var ALL_PRO_FEATURES = [
   "unlimited_integrations",
   "two_way_sync",
@@ -2187,22 +2291,24 @@ var ALL_PRO_FEATURES = [
   "voice_capture",
   "seasons_goals",
   "zapier_automation",
-  "monetary_roi"
+  "monetary_roi",
+  "cloud_sync",
+  "local_mcp"
 ];
 var PRO_FEATURES = {
   unlimited_integrations: {
     id: "unlimited_integrations",
-    title: "Unlimited Integrations (37+ Apps)",
+    title: "Unlimited Integrations (37+ Apps) & Multi-Account",
     shortLabel: "Unlimited Apps",
-    description: "Connect Linear, Notion, Jira, Todoist, Asana, Gmail, Google Calendar, Slack, and 30+ more tools simultaneously.",
-    freeSummary: `Free plan includes up to ${FREE_INTEGRATION_LIMIT} connected apps or calendar feeds.`
+    description: "Connect Linear, Notion, Jira, Todoist, Asana, Gmail, Google Calendar, Outlook, Slack, and 30+ more tools simultaneously \u2014 including multiple accounts per app.",
+    freeSummary: "Free plan includes 1 primary calendar, .ics feeds, and up to 2 read-only task imports."
   },
   two_way_sync: {
     id: "two_way_sync",
-    title: "Unlimited 2-Way Live Sync",
+    title: "2-Way Live Sync",
     shortLabel: "2-Way Sync",
-    description: "Automatically push task completions and schedule changes back to all connected external tools in real time.",
-    freeSummary: `Free plan includes 2-way sync on up to ${FREE_TWO_WAY_SYNC_LIMIT} integrations.`
+    description: "Automatically push task completions and schedule changes back to connected external tools in real time.",
+    freeSummary: "Free plan includes read-only task imports. 2-way writeback requires Helm Pro."
   },
   multi_day_calendar: {
     id: "multi_day_calendar",
@@ -2234,9 +2340,9 @@ var PRO_FEATURES = {
   },
   ai_agents: {
     id: "ai_agents",
-    title: "BYO AI Agents (Gemini, ChatGPT & Claude)",
-    shortLabel: "AI Agents",
-    description: 'Plug in your own API keys for Google Gemini, ChatGPT, or Claude to power subtask breakdowns, "What Next", and coaching.',
+    title: "AI Workflows (BYOK: Gemini, ChatGPT & Claude)",
+    shortLabel: "AI Workflows",
+    description: "Captain Pip executable co-pilot + memory, AI Input, AI Voice Brain-Dump, and AI Weekly Patterns \u2014 zero AI credit caps, zero token markup.",
     freeSummary: "Free plan uses the local heuristic planner."
   },
   pattern_coach: {
@@ -2248,10 +2354,10 @@ var PRO_FEATURES = {
   },
   voice_capture: {
     id: "voice_capture",
-    title: "Voice-to-Task Dictation (\u2318\u21E7V)",
-    shortLabel: "Voice Capture",
-    description: "Dictate tasks naturally by voice and convert speech straight into rapid-add tokens (~duration, @date, !priority).",
-    freeSummary: "Free plan supports keyboard rapid-add capture."
+    title: "Multi-Task AI Voice Brain-Dump",
+    shortLabel: "AI Voice Brain-Dump",
+    description: "Ramble naturally and split multi-task voice dumps into structured tasks with durations, ^Season tags, and Today/Tomorrow/Backlog routing.",
+    freeSummary: "Free plan includes single-task voice dictation (\u2318\u21E7V) into rapid-add tokens."
   },
   seasons_goals: {
     id: "seasons_goals",
@@ -2269,10 +2375,24 @@ var PRO_FEATURES = {
   },
   monetary_roi: {
     id: "monetary_roi",
-    title: "Monetary Focus ROI & Multi-Currency",
-    shortLabel: "Monetary ROI",
-    description: "Convert reclaimed focus time into real monetary value with custom hourly rates across GBP, USD, EUR, CAD, AUD, JPY & CHF.",
-    freeSummary: "Free plan tracks minutes saved and daily Focus Score."
+    title: "Historical Focus ROI & Season Goal ROI",
+    shortLabel: "Historical ROI",
+    description: "Unlock multi-week Focus ROI trends in Weekly Patterns, Season Goal ROI tracking, and historical analytics.",
+    freeSummary: "Free plan includes live TopBar and End-of-Day Shutdown monetary Focus ROI."
+  },
+  cloud_sync: {
+    id: "cloud_sync",
+    title: "Encrypted Cloud Sync V3 & Mobile Companion",
+    shortLabel: "Cloud Sync & Mobile",
+    description: "Sync your workspace with AES-256-GCM encryption across up to 5 Desktop & Mobile devices.",
+    freeSummary: "Free plan runs locally on Desktop with opt-in local helm-backup.db."
+  },
+  local_mcp: {
+    id: "local_mcp",
+    title: "Local MCP Server",
+    shortLabel: "Local MCP",
+    description: "Connect Claude Desktop, Cursor, and local AI coding agents directly to your Helm workspace over localhost MCP.",
+    freeSummary: "Available with Helm Pro."
   }
 };
 var PRO_FEATURE_LIST = ALL_PRO_FEATURES.map((id) => PRO_FEATURES[id]);

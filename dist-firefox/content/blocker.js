@@ -332,6 +332,18 @@
         text-align: center;
         box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
       }
+      .card:focus { outline: none; }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
       .pip-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
       @media (prefers-reduced-motion: no-preference) {
         .pip-sad-svg { animation: pipSigh 3.2s ease-in-out infinite; }
@@ -398,6 +410,10 @@
       }
       button:active:not(:disabled) { transform: scale(0.985); }
       button:disabled { opacity: 0.42; cursor: not-allowed; }
+      :where(button, input):focus-visible {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+      }
       .btn-helm {
         background: linear-gradient(135deg, #7c3aed, #4f46e5);
         color: #ffffff;
@@ -558,12 +574,15 @@
         padding: 9px 11px;
         font-size: 12px;
         margin-bottom: 10px;
-        outline: none;
       }
-      .challenge-input:focus { border-color: #8b5cf6; }
+      .challenge-input:focus-visible {
+        border-color: #8b5cf6;
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+      }
     </style>
     <div class="backdrop" role="dialog" aria-modal="true" aria-labelledby="helm-blocker-title">
-      <div class="card">
+      <div class="card" id="helm-blocker-card" tabindex="-1">
         <div class="pip-wrap">${createSadPipSvg()}</div>
         <div class="eyebrow">${eyebrowText}</div>
         <h1 id="helm-blocker-title">${headingText}</h1>
@@ -577,13 +596,19 @@
             I'm stuck on my task
           </button>
           ${initialActions.showBypassSection ? `
+            <div class="sr-only" id="helm-breathing-sr-status" role="status" aria-live="polite">
+              Pause for 5 seconds before bypass options unlock.
+            </div>
             <div
               class="breathing-gate ${initialGate.visualMode === "linear" ? "breathing-mode-linear" : "breathing-mode-ring"}"
               id="helm-breathing-gate"
               data-phase="${initialGate.phase}"
               data-visual-mode="${initialGate.visualMode}"
-              role="status"
-              aria-live="polite"
+              role="progressbar"
+              aria-label="5-second breathing pause before bypass options unlock"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
             >
               ${initialGate.visualMode === "ring" ? `
                 <div class="breathing-ring-shell" aria-hidden="true">
@@ -606,8 +631,8 @@
               </div>
             </div>
             <div class="btn-row">
-              ${!budgetExhausted ? `<button type="button" class="btn-secondary" id="btn-two-min" disabled aria-disabled="true">Access for 2 minutes</button>` : `<button type="button" class="btn-secondary" id="btn-two-min" disabled aria-disabled="true">Allowance spent</button>`}
-              <button type="button" class="btn-secondary" id="btn-dim-bw" disabled aria-disabled="true">
+              ${!budgetExhausted ? `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Access for 2 minutes</button>` : `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Allowance spent</button>`}
+              <button type="button" class="btn-secondary" id="btn-dim-bw" disabled>
                 Dim black &amp; white
               </button>
             </div>
@@ -615,8 +640,7 @@
               type="button"
               class="btn-ghost"
               id="btn-unrestricted"
-              disabled
-              aria-disabled="true"${initialActions.showUnrestrictedButton ? "" : " hidden"}
+              disabled${initialActions.showUnrestrictedButton ? "" : " hidden"}
             >
               ${requireChallenge ? "Unlock with focus challenge\u2026" : "Access fully with no restrictions"}
             </button>
@@ -654,6 +678,7 @@
     if (gateLocked) {
       const gateStartedAt = Date.now();
       const gateEl = shadow.getElementById("helm-breathing-gate");
+      const srStatusEl = shadow.getElementById("helm-breathing-sr-status");
       const ringCountEl = shadow.getElementById("helm-breathing-ring-count");
       const headlineEl = shadow.getElementById("helm-breathing-headline");
       const cueEl = shadow.getElementById("helm-breathing-cue");
@@ -668,6 +693,7 @@
         );
         if (gateEl) {
           gateEl.dataset.phase = snap.phase;
+          gateEl.setAttribute("aria-valuenow", String(Math.round(snap.progress * 100)));
         }
         if (linearFillEl) {
           linearFillEl.style.transform = `scaleX(${snap.progress.toFixed(4)})`;
@@ -698,6 +724,9 @@
             breathingGateTimer = null;
           }
           gateEl?.classList.add("unlocked");
+          if (srStatusEl) {
+            srStatusEl.textContent = "Bypass options unlocked.";
+          }
           const nextActions = computeSadPipActionState({
             lockdownActive,
             isShortsGuard,
@@ -708,15 +737,12 @@
           });
           if (twoMinBtn) {
             twoMinBtn.disabled = nextActions.twoMinDisabled;
-            twoMinBtn.setAttribute("aria-disabled", String(nextActions.twoMinDisabled));
           }
           if (dimBwBtn) {
             dimBwBtn.disabled = nextActions.dimBwDisabled;
-            dimBwBtn.setAttribute("aria-disabled", String(nextActions.dimBwDisabled));
           }
           if (unrestrictedBtn) {
             unrestrictedBtn.disabled = nextActions.unrestrictedDisabled;
-            unrestrictedBtn.setAttribute("aria-disabled", String(nextActions.unrestrictedDisabled));
           }
         }
       };
@@ -806,6 +832,7 @@
       });
     }
     document.documentElement.appendChild(host);
+    shadow.getElementById("helm-blocker-card")?.focus({ preventScroll: true });
   }
   async function evaluateBlockStatus() {
     try {
