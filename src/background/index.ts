@@ -52,10 +52,16 @@ import {
   type ExtensionRuntimeMessage,
   type ExtensionTabMessage,
   type FocusContextSnapshot,
+  type FocusHelmReason,
+  type FocusHelmRequestPayload,
   type PopupStateSnapshot,
   type SiteAccessOverride,
 } from '../shared/protocol';
-import { bridgeFetch, isDesktopConnected } from './bridgeClient';
+import {
+  STORAGE_CONNECTED_KEY,
+  bridgeFetch as rawBridgeFetch,
+  isDesktopConnected,
+} from './bridgeClient';
 
 const ext = getExtensionApi();
 
@@ -183,6 +189,22 @@ async function addDailyBudgetSeconds(deltaSeconds: number): Promise<DailyBudgetU
   return next;
 }
 
+async function setDesktopConnected(connected: boolean): Promise<void> {
+  const prev = await isDesktopConnected();
+  if (prev === connected) return;
+  await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: connected });
+  await notifyAllTabsRecheck();
+}
+
+async function bridgeFetch<T = unknown>(
+  path: `/api/extension/${string}`,
+  options?: RequestInit,
+) {
+  return rawBridgeFetch<T>(path, options, {
+    setConnected: setDesktopConnected,
+  });
+}
+
 async function recordUsageDelta(delta: DomainUsageDelta): Promise<void> {
   const consent = await getDataConsent();
   if (!canCollectActiveTabActivity(consent)) return;
@@ -300,8 +322,10 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
   const domain = extractDomain(url);
   const config = await getBlocklistConfig();
   const focusContext = await getFocusContext();
-  const budgetUsage = await getDailyBudgetUsage();
   const desktopConnected = await isDesktopConnected();
+  const focusActive = Boolean(desktopConnected && focusContext.isActive);
+  const focusTitle = focusActive ? focusContext.title : null;
+  const budgetUsage = await getDailyBudgetUsage();
   const now = Date.now();
   const lockdownActive = isLockdownActive(config, now);
   const challengePhrase =
@@ -337,6 +361,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: null,
       isBlockedShortRoute: false,
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -363,6 +389,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -387,6 +415,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -410,6 +440,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -434,6 +466,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -459,6 +493,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
       desktopConnected,
+      focusActive,
+      focusTitle,
     };
   }
 
@@ -481,6 +517,8 @@ async function getBlockStatusForUrl(url: string | null | undefined): Promise<Blo
     calmPlatform: calmMatch?.platform ?? null,
     isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
     desktopConnected,
+    focusActive,
+    focusTitle,
   };
 }
 
@@ -1012,6 +1050,19 @@ ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
             sendResponse({ ok: false, error: 'Invalid domain or override mode' });
             return;
           }
+          if (mode === 'unrestricted') {
+            const [desktopConnected, focusContext] = await Promise.all([
+              isDesktopConnected(),
+              getFocusContext(),
+            ]);
+            if (desktopConnected && focusContext.isActive) {
+              sendResponse({
+                ok: false,
+                error: 'Unrestricted access is unavailable during an active Focus Block',
+              });
+              return;
+            }
+          }
           const override = await setOverride(domain, mode);
           await reportCurrentActivity();
           sendResponse({ ok: true, override });
@@ -1024,13 +1075,28 @@ ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
           const domain = allowActivityTelemetry
             ? extractDomain(message.url ?? sender.tab?.url)
             : null;
+          const reason: FocusHelmReason | undefined =
+            message.reason === 'stuck'
+              ? 'stuck'
+              : message.reason === 'steer_back'
+                ? 'steer_back'
+                : undefined;
           if (fromBlocker && domain && allowActivityTelemetry) {
-            await recordUsageDelta({ domain, activeSeconds: 0, returnedToHelmCount: 1 });
+            await recordUsageDelta({
+              domain,
+              activeSeconds: 0,
+              returnedToHelmCount: 1,
+            });
             await flushUsageBuffer();
           }
+          const focusPayload: FocusHelmRequestPayload = {
+            fromBlocker,
+            ...(allowActivityTelemetry ? { domain } : {}),
+            ...(reason ? { reason } : {}),
+          };
           const res = await bridgeFetch('/api/extension/focus-helm', {
             method: 'POST',
-            body: JSON.stringify(allowActivityTelemetry ? { fromBlocker, domain } : { fromBlocker }),
+            body: JSON.stringify(focusPayload),
           });
           if (!res.ok) {
             sendResponse({

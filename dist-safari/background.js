@@ -795,6 +795,17 @@
     await ext.storage.local.set({ [STORAGE_DAILY_BUDGET_KEY]: next });
     return next;
   }
+  async function setDesktopConnected(connected) {
+    const prev = await isDesktopConnected();
+    if (prev === connected) return;
+    await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: connected });
+    await notifyAllTabsRecheck();
+  }
+  async function bridgeFetch2(path, options) {
+    return bridgeFetch(path, options, {
+      setConnected: setDesktopConnected
+    });
+  }
   async function recordUsageDelta(delta) {
     const consent = await getDataConsent();
     if (!canCollectActiveTabActivity(consent)) return;
@@ -823,7 +834,7 @@
       (e) => e.activeSeconds > 0 || (e.blockedAttempts ?? 0) > 0 || (e.returnedToHelmCount ?? 0) > 0
     );
     if (entries.length === 0) return;
-    const res = await bridgeFetch("/api/extension/usage", {
+    const res = await bridgeFetch2("/api/extension/usage", {
       method: "POST",
       body: JSON.stringify({
         dateKey: getLocalDateKey(),
@@ -898,8 +909,10 @@
     const domain = extractDomain(url);
     const config = await getBlocklistConfig();
     const focusContext = await getFocusContext();
-    const budgetUsage = await getDailyBudgetUsage();
     const desktopConnected = await isDesktopConnected();
+    const focusActive = Boolean(desktopConnected && focusContext.isActive);
+    const focusTitle = focusActive ? focusContext.title : null;
+    const budgetUsage = await getDailyBudgetUsage();
     const now = Date.now();
     const lockdownActive = isLockdownActive(config, now);
     const challengePhrase = CHALLENGE_PHRASES[Math.floor(now / 6e4) % CHALLENGE_PHRASES.length] ?? CHALLENGE_PHRASES[0];
@@ -926,7 +939,9 @@
         calmModeCss: null,
         calmPlatform: null,
         isBlockedShortRoute: false,
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     const isProcrastinationSite = isUrlTargetForBlocking(url, config, focusContext);
@@ -950,7 +965,9 @@
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
         isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     if (lockdownActive) {
@@ -972,7 +989,9 @@
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
         isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     if (!windowState.active) {
@@ -994,7 +1013,9 @@
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
         isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     if (dailyBudgetTotalSeconds !== null && !budgetExhausted) {
@@ -1016,7 +1037,9 @@
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
         isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     const overrides = await getOverrides();
@@ -1040,7 +1063,9 @@
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
         isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-        desktopConnected
+        desktopConnected,
+        focusActive,
+        focusTitle
       };
     }
     return {
@@ -1061,7 +1086,9 @@
       calmModeCss: calmMatch?.css ?? null,
       calmPlatform: calmMatch?.platform ?? null,
       isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
-      desktopConnected
+      desktopConnected,
+      focusActive,
+      focusTitle
     };
   }
   async function reportCurrentActivity() {
@@ -1120,7 +1147,7 @@
       } else {
         await ext.action.setBadgeText({ text: "" });
       }
-      await bridgeFetch("/api/extension/activity", {
+      await bridgeFetch2("/api/extension/activity", {
         method: "POST",
         body: JSON.stringify(payload)
       });
@@ -1162,7 +1189,7 @@
       } catch {
       }
     }
-    await bridgeFetch("/api/extension/index", {
+    await bridgeFetch2("/api/extension/index", {
       method: "POST",
       body: JSON.stringify({
         tabs,
@@ -1185,7 +1212,7 @@
       });
       const detectedTools = detectOnboardingTools(rawHistory);
       const topWebsites = computeTopWebsites(rawHistory, 50);
-      await bridgeFetch("/api/extension/onboarding-data", {
+      await bridgeFetch2("/api/extension/onboarding-data", {
         method: "POST",
         body: JSON.stringify({
           detectedTools,
@@ -1205,7 +1232,7 @@
       } catch {
       }
     }
-    await bridgeFetch("/api/extension/focus-helm", { method: "POST", body: "{}" });
+    await bridgeFetch2("/api/extension/focus-helm", { method: "POST", body: "{}" });
   }
   async function executeCommand(cmd) {
     switch (cmd.type) {
@@ -1249,7 +1276,7 @@
   }
   async function sendHeartbeatAndPollCommands() {
     const manifest = ext.runtime.getManifest();
-    const res = await bridgeFetch("/api/extension/heartbeat", {
+    const res = await bridgeFetch2("/api/extension/heartbeat", {
       method: "POST",
       body: JSON.stringify({
         version: manifest.version,
@@ -1292,7 +1319,7 @@
     if (!canCollectHistoryAndOnboarding(consent)) return;
     const domain = extractDomain(item.url);
     if (!domain || !item.url) return;
-    await bridgeFetch("/api/extension/history-visit", {
+    await bridgeFetch2("/api/extension/history-visit", {
       method: "POST",
       body: JSON.stringify({
         id: item.id,
@@ -1453,7 +1480,7 @@
     (tabId, changeInfo, tab) => runSafely(async () => {
       if (changeInfo.status === "complete" && tab.url) {
         if (isHelmOAuthCallbackUrl(tab.url)) {
-          await bridgeFetch("/api/extension/focus-helm", { method: "POST", body: "{}" });
+          await bridgeFetch2("/api/extension/focus-helm", { method: "POST", body: "{}" });
           try {
             await ext.tabs.remove(tabId);
           } catch {
@@ -1509,6 +1536,19 @@
               sendResponse({ ok: false, error: "Invalid domain or override mode" });
               return;
             }
+            if (mode === "unrestricted") {
+              const [desktopConnected, focusContext] = await Promise.all([
+                isDesktopConnected(),
+                getFocusContext()
+              ]);
+              if (desktopConnected && focusContext.isActive) {
+                sendResponse({
+                  ok: false,
+                  error: "Unrestricted access is unavailable during an active Focus Block"
+                });
+                return;
+              }
+            }
             const override = await setOverride(domain, mode);
             await reportCurrentActivity();
             sendResponse({ ok: true, override });
@@ -1519,13 +1559,23 @@
             const consent = await getDataConsent();
             const allowActivityTelemetry = canCollectActiveTabActivity(consent);
             const domain = allowActivityTelemetry ? extractDomain(message.url ?? sender.tab?.url) : null;
+            const reason = message.reason === "stuck" ? "stuck" : message.reason === "steer_back" ? "steer_back" : void 0;
             if (fromBlocker && domain && allowActivityTelemetry) {
-              await recordUsageDelta({ domain, activeSeconds: 0, returnedToHelmCount: 1 });
+              await recordUsageDelta({
+                domain,
+                activeSeconds: 0,
+                returnedToHelmCount: 1
+              });
               await flushUsageBuffer();
             }
-            const res = await bridgeFetch("/api/extension/focus-helm", {
+            const focusPayload = {
+              fromBlocker,
+              ...allowActivityTelemetry ? { domain } : {},
+              ...reason ? { reason } : {}
+            };
+            const res = await bridgeFetch2("/api/extension/focus-helm", {
               method: "POST",
-              body: JSON.stringify(allowActivityTelemetry ? { fromBlocker, domain } : { fromBlocker })
+              body: JSON.stringify(focusPayload)
             });
             if (!res.ok) {
               sendResponse({
@@ -1547,7 +1597,7 @@
           }
           case "CREATE_TASK": {
             const payload = message.payload;
-            const res = await bridgeFetch("/api/extension/tasks", {
+            const res = await bridgeFetch2("/api/extension/tasks", {
               method: "POST",
               body: JSON.stringify(payload)
             });
@@ -1687,7 +1737,7 @@
               updatedAt: Date.now()
             };
             await saveBlocklistConfig(nextConfig);
-            const syncRes = await bridgeFetch("/api/extension/blocklist", {
+            const syncRes = await bridgeFetch2("/api/extension/blocklist", {
               method: "POST",
               body: JSON.stringify(nextConfig)
             });
@@ -1711,7 +1761,7 @@
               updatedAt: Date.now()
             };
             await saveBlocklistConfig(nextConfig);
-            const syncRes = await bridgeFetch("/api/extension/blocklist", {
+            const syncRes = await bridgeFetch2("/api/extension/blocklist", {
               method: "POST",
               body: JSON.stringify(nextConfig)
             });

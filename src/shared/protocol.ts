@@ -118,6 +118,15 @@ export interface DomainUsageDelta {
   activeSeconds: number;
   blockedAttempts?: number;
   returnedToHelmCount?: number;
+  stuckDetourCount?: number;
+}
+
+export type FocusHelmReason = 'steer_back' | 'stuck';
+
+export interface FocusHelmRequestPayload {
+  fromBlocker?: boolean;
+  domain?: string | null;
+  reason?: FocusHelmReason;
 }
 
 export interface CreateTaskFromExtensionPayload {
@@ -167,6 +176,8 @@ export interface BlockStatusSnapshot {
   calmPlatform: ExtensionCalmPlatform | null;
   isBlockedShortRoute: boolean;
   desktopConnected: boolean;
+  focusActive: boolean;
+  focusTitle: string | null;
 }
 
 export interface PopupActiveTabInfo {
@@ -198,7 +209,13 @@ export interface PopupStateSnapshot {
 export type ExtensionRuntimeMessage =
   | { type: 'GET_BLOCK_STATUS'; url?: string }
   | { type: 'SET_SITE_OVERRIDE'; url?: string; mode: SiteAccessOverride['mode'] }
-  | { type: 'FOCUS_HELM'; closeTab?: boolean; fromBlocker?: boolean; url?: string }
+  | {
+      type: 'FOCUS_HELM';
+      closeTab?: boolean;
+      fromBlocker?: boolean;
+      reason?: FocusHelmReason;
+      url?: string;
+    }
   | { type: 'CREATE_TASK'; payload: CreateTaskFromExtensionPayload }
   | { type: 'GET_DATA_CONSENT' }
   | { type: 'SET_DATA_CONSENT'; decision: 'granted' | 'declined'; includeHistory?: boolean }

@@ -25,6 +25,55 @@
     }
   }
 
+  // src/shared/breathingGate.ts
+  var BREATHING_GATE_DURATION_MS = 5e3;
+  function detectPrefersReducedMotion(win = typeof window !== "undefined" ? window : void 0) {
+    try {
+      return Boolean(win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    } catch {
+      return false;
+    }
+  }
+  function computeBreathingGateSnapshot(elapsedMs, reducedMotion, durationMs = BREATHING_GATE_DURATION_MS) {
+    const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : BREATHING_GATE_DURATION_MS;
+    const safeElapsed = Number.isFinite(elapsedMs) ? Math.max(0, Math.min(safeDuration, elapsedMs)) : 0;
+    const remainingMs = Math.max(0, safeDuration - safeElapsed);
+    const isLocked = remainingMs > 0;
+    const remainingSeconds = isLocked ? Math.ceil(remainingMs / 1e3) : 0;
+    const progress = Math.min(1, safeElapsed / safeDuration);
+    const halfDuration = safeDuration / 2;
+    const phase = !isLocked ? "unlocked" : safeElapsed < halfDuration ? "inhale" : "exhale";
+    const visualMode = reducedMotion ? "linear" : "ring";
+    const headline = isLocked ? "Pause for 5 seconds..." : "Bypass options unlocked";
+    const cueText = !isLocked ? "Choose mindfully" : reducedMotion ? `${remainingSeconds}s remaining` : phase === "inhale" ? `Inhale \xB7 ${remainingSeconds}s` : `Exhale \xB7 ${remainingSeconds}s`;
+    return {
+      isLocked,
+      elapsedMs: safeElapsed,
+      remainingMs,
+      remainingSeconds,
+      progress,
+      phase,
+      visualMode,
+      headline,
+      cueText
+    };
+  }
+  function computeSadPipActionState(options) {
+    const showBypassSection = !options.lockdownActive && !options.isShortsGuard;
+    const showUnrestrictedButton = showBypassSection && !options.focusActive;
+    const bypassLocked = showBypassSection && options.gateLocked;
+    return {
+      showStuckButton: Boolean(options.desktopConnected),
+      showBypassSection,
+      showUnrestrictedButton,
+      loadHelmDisabled: false,
+      stuckDisabled: false,
+      twoMinDisabled: options.budgetExhausted || bypassLocked,
+      dimBwDisabled: bypassLocked,
+      unrestrictedDisabled: bypassLocked
+    };
+  }
+
   // src/shared/appEnv.ts
   var PROD_BRIDGE_PORT = 13793;
   var DEV_BRIDGE_PORT = 23793;
@@ -57,6 +106,7 @@
   var countdownTimer = null;
   var pillFeedbackTimer = null;
   var lockdownTimer = null;
+  var breathingGateTimer = null;
   function setCalmModeCss(css) {
     const existing = document.getElementById(CALM_STYLE_ID);
     if (css && css.trim().length > 0) {
@@ -134,6 +184,10 @@
     if (lockdownTimer !== null) {
       window.clearInterval(lockdownTimer);
       lockdownTimer = null;
+    }
+    if (breathingGateTimer !== null) {
+      window.clearInterval(breathingGateTimer);
+      breathingGateTimer = null;
     }
     const existing = document.getElementById(OVERLAY_HOST_ID);
     if (existing) existing.remove();
@@ -265,10 +319,28 @@
   function showBlockerOverlay(domain, status) {
     const existingHost = document.getElementById(OVERLAY_HOST_ID);
     if (existingHost) {
-      const existingStatus = existingHost.shadowRoot?.getElementById("helm-desktop-status");
-      if (existingStatus) {
-        existingStatus.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \xB7 Browser Guard stays active.`;
-        existingStatus.classList.toggle("hidden", status.desktopConnected);
+      const shadowRoot = existingHost.shadowRoot;
+      if (shadowRoot) {
+        const existingStatus = shadowRoot.getElementById("helm-desktop-status");
+        if (existingStatus) {
+          existingStatus.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \xB7 Browser Guard stays active.`;
+          existingStatus.classList.toggle("hidden", status.desktopConnected);
+        }
+        const stuckBtn = shadowRoot.getElementById("btn-stuck");
+        if (stuckBtn) {
+          stuckBtn.hidden = !Boolean(status.desktopConnected);
+        }
+        const unrestrictedBtn2 = shadowRoot.getElementById(
+          "btn-unrestricted"
+        );
+        const challengeBox = shadowRoot.getElementById("helm-challenge-box");
+        const hideUnrestricted = Boolean(status.focusActive);
+        if (unrestrictedBtn2) {
+          unrestrictedBtn2.hidden = hideUnrestricted;
+        }
+        if (challengeBox && hideUnrestricted) {
+          challengeBox.classList.remove("open");
+        }
       }
       return;
     }
@@ -279,6 +351,19 @@
     const challengePhrase = status.challengePhrase || "I am choosing this detour over my planned focus block.";
     const budgetExhausted = Boolean(status.budgetExhausted && status.dailyBudgetMinutes);
     const isShortsGuard = Boolean(status.isBlockedShortRoute && !status.shouldBlock);
+    const desktopConnected = Boolean(status.desktopConnected);
+    const focusActive = Boolean(status.focusActive);
+    const reducedMotion = detectPrefersReducedMotion();
+    let gateLocked = !lockdownActive && !isShortsGuard;
+    const initialGate = computeBreathingGateSnapshot(0, reducedMotion, BREATHING_GATE_DURATION_MS);
+    const initialActions = computeSadPipActionState({
+      lockdownActive,
+      isShortsGuard,
+      budgetExhausted,
+      focusActive,
+      desktopConnected,
+      gateLocked
+    });
     const safeDomain = domain.replace(/</g, "&lt;");
     const eyebrowText = lockdownActive ? "Captain's Lockdown Active" : isShortsGuard ? "Helm Calm Mode" : status.windowReason ? `Captain Pip \xB7 ${status.windowReason.replace(/</g, "&lt;")}` : "Captain Pip spotted a detour";
     const headingText = lockdownActive ? "Locked in for deep focus" : isShortsGuard ? "YouTube Shorts are hidden" : budgetExhausted ? `Daily ${status.dailyBudgetMinutes}m allowance used up` : "Are you sure you want to procrastinate?";
@@ -290,6 +375,7 @@
     shadow.innerHTML = `
     <style>
       :host { all: initial; }
+      [hidden] { display: none !important; }
       .backdrop {
         position: fixed;
         inset: 0;
@@ -308,14 +394,29 @@
         background: rgba(24, 24, 27, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.12);
         border-radius: 28px;
-        padding: 36px 32px 30px;
+        padding: 34px 32px 28px;
         text-align: center;
         box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
       }
-      .pip-wrap { display: flex; justify-content: center; margin-bottom: 16px; }
+      .card:focus { outline: none; }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+      .pip-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
       @media (prefers-reduced-motion: no-preference) {
         .pip-sad-svg { animation: pipSigh 3.2s ease-in-out infinite; }
         .pip-tear { animation: tearDrop 2.4s ease-in-out infinite; }
+        .breathing-ring {
+          animation: helmBreatheRing 5s ease-in-out 1 forwards;
+        }
         @keyframes pipSigh {
           0%, 100% { transform: translateY(0px) rotate(0deg); }
           50% { transform: translateY(4px) rotate(-1.5deg); }
@@ -323,6 +424,11 @@
         @keyframes tearDrop {
           0%, 100% { opacity: 0.35; transform: translateY(0px); }
           60% { opacity: 1; transform: translateY(2.5px); }
+        }
+        @keyframes helmBreatheRing {
+          0% { transform: scale(0.84); opacity: 0.65; }
+          50% { transform: scale(1.16); opacity: 1; }
+          100% { transform: scale(0.84); opacity: 0.65; }
         }
       }
       .eyebrow {
@@ -337,7 +443,7 @@
         margin-bottom: 12px;
       }
       h1 { margin: 0 0 10px; font-size: 25px; line-height: 1.2; font-weight: 800; color: #ffffff; }
-      p { margin: 0 0 22px; font-size: 14px; line-height: 1.55; color: #a1a1aa; }
+      p { margin: 0 0 20px; font-size: 14px; line-height: 1.55; color: #a1a1aa; }
       .domain { color: #e4e4e7; font-weight: 600; }
       .lockdown-pill {
         display: inline-flex;
@@ -362,27 +468,133 @@
         font-weight: 600;
         cursor: pointer;
         border: 1px solid transparent;
-        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+        transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 8px;
       }
-      button:active { transform: scale(0.985); }
-      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      button:active:not(:disabled) { transform: scale(0.985); }
+      button:disabled { opacity: 0.42; cursor: not-allowed; }
+      :where(button, input):focus-visible {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+      }
       .btn-helm {
         background: linear-gradient(135deg, #7c3aed, #4f46e5);
         color: #ffffff;
         box-shadow: 0 8px 24px rgba(124, 58, 237, 0.38);
       }
       .btn-helm:hover { background: linear-gradient(135deg, #8b5cf6, #6366f1); }
+      .btn-stuck {
+        background: rgba(124, 58, 237, 0.14);
+        color: #ede9fe;
+        border-color: rgba(167, 139, 250, 0.4);
+      }
+      .btn-stuck:hover {
+        background: rgba(124, 58, 237, 0.24);
+        border-color: rgba(196, 181, 253, 0.55);
+      }
+      .breathing-gate {
+        margin-top: 4px;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(167, 139, 250, 0.22);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        text-align: left;
+        transition: opacity 0.2s ease, border-color 0.2s ease;
+      }
+      .breathing-gate.unlocked {
+        opacity: 0.72;
+        border-color: rgba(255, 255, 255, 0.08);
+      }
+      .breathing-ring-shell {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: 0 0 42px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .breathing-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: radial-gradient(circle, rgba(167, 139, 250, 0.35), rgba(124, 58, 237, 0.08));
+        border: 2px solid rgba(196, 181, 253, 0.85);
+        will-change: transform, opacity;
+      }
+      .breathing-ring-count {
+        position: relative;
+        font-size: 13px;
+        font-weight: 700;
+        color: #f5f3ff;
+        font-variant-numeric: tabular-nums;
+      }
+      .breathing-copy {
+        flex: 1;
+        min-width: 0;
+      }
+      .breathing-headline {
+        font-size: 13px;
+        font-weight: 600;
+        color: #f4f4f5;
+        line-height: 1.3;
+      }
+      .breathing-cue {
+        margin-top: 2px;
+        font-size: 12px;
+        color: #c4b5fd;
+        font-variant-numeric: tabular-nums;
+      }
+      .breathing-linear-wrap {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .breathing-linear-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .breathing-linear-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+      .breathing-linear-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #a78bfa, #818cf8);
+        transform-origin: left center;
+        transform: scaleX(0);
+        will-change: transform;
+      }
+      .breathing-mode-ring .breathing-linear-wrap { display: none; }
+      .breathing-mode-linear .breathing-ring-shell,
+      .breathing-mode-linear .breathing-ring-copy { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .breathing-ring-shell,
+        .breathing-ring-copy { display: none !important; }
+        .breathing-mode-ring .breathing-linear-wrap { display: flex !important; }
+      }
       .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       .btn-secondary {
         background: rgba(255, 255, 255, 0.06);
         color: #f4f4f5;
         border-color: rgba(255, 255, 255, 0.12);
       }
-      .btn-secondary:hover { background: rgba(255, 255, 255, 0.11); }
+      .btn-secondary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.11); }
       .btn-ghost {
         background: transparent;
         color: #71717a;
@@ -390,7 +602,7 @@
         font-weight: 500;
         padding: 9px 12px;
       }
-      .btn-ghost:hover { color: #d4d4d8; }
+      .btn-ghost:hover:not(:disabled) { color: #d4d4d8; }
       .challenge-box {
         display: none;
         margin-top: 12px;
@@ -428,9 +640,13 @@
         padding: 9px 11px;
         font-size: 12px;
         margin-bottom: 10px;
-        outline: none;
       }
       .challenge-input:focus { border-color: #8b5cf6; }
+      .challenge-input:focus-visible {
+        border-color: #8b5cf6;
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+      }
       .desktop-status {
         margin-top: 12px;
         padding: 8px 12px;
@@ -444,7 +660,7 @@
       .desktop-status.hidden { display: none; }
     </style>
     <div class="backdrop" role="dialog" aria-modal="true" aria-labelledby="helm-blocker-title">
-      <div class="card">
+      <div class="card" id="helm-blocker-card" tabindex="-1">
         <div class="pip-wrap">${createSadPipSvg()}</div>
         <div class="eyebrow">${eyebrowText}</div>
         <h1 id="helm-blocker-title">${headingText}</h1>
@@ -452,16 +668,58 @@
         ${lockdownActive && status.lockdownUntilMs ? `<div class="lockdown-pill" id="helm-lockdown-countdown">Unlocks in ${formatDurationMs(status.lockdownUntilMs - Date.now())}</div>` : ""}
         <div class="actions">
           <button type="button" class="btn-helm" id="btn-load-helm">
-            Load up Helm instead (+2m ROI)
+            Load Helm (+2m saved)
           </button>
-          ${!lockdownActive && !isShortsGuard ? `
+          <button type="button" class="btn-stuck" id="btn-stuck"${initialActions.showStuckButton ? "" : " hidden"}>
+            I'm stuck on my task
+          </button>
+          ${initialActions.showBypassSection ? `
+            <div class="sr-only" id="helm-breathing-sr-status" role="status" aria-live="polite">
+              Pause for 5 seconds before bypass options unlock.
+            </div>
+            <div
+              class="breathing-gate ${initialGate.visualMode === "linear" ? "breathing-mode-linear" : "breathing-mode-ring"}"
+              id="helm-breathing-gate"
+              data-phase="${initialGate.phase}"
+              data-visual-mode="${initialGate.visualMode}"
+              role="progressbar"
+              aria-label="5-second breathing pause before bypass options unlock"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              ${initialGate.visualMode === "ring" ? `
+                <div class="breathing-ring-shell" aria-hidden="true">
+                  <div class="breathing-ring"></div>
+                  <span class="breathing-ring-count" id="helm-breathing-ring-count">${initialGate.remainingSeconds}</span>
+                </div>
+                <div class="breathing-copy breathing-ring-copy">
+                  <div class="breathing-headline" id="helm-breathing-headline">${initialGate.headline}</div>
+                  <div class="breathing-cue" id="helm-breathing-cue">${initialGate.cueText}</div>
+                </div>
+              ` : ""}
+              <div class="breathing-linear-wrap">
+                <div class="breathing-linear-header">
+                  <span class="breathing-headline" id="helm-breathing-linear-headline">${initialGate.headline}</span>
+                  <span class="breathing-cue" id="helm-breathing-linear-count">${initialGate.remainingSeconds}s</span>
+                </div>
+                <div class="breathing-linear-track" aria-hidden="true">
+                  <div class="breathing-linear-fill" id="helm-breathing-linear-fill"></div>
+                </div>
+              </div>
+            </div>
             <div class="btn-row">
-              ${!budgetExhausted ? `<button type="button" class="btn-secondary" id="btn-two-min">Access for 2 minutes</button>` : `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Allowance spent</button>`}
-              <button type="button" class="btn-secondary" id="btn-dim-bw">
+              ${!budgetExhausted ? `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Access for 2 minutes</button>` : `<button type="button" class="btn-secondary" id="btn-two-min" disabled>Allowance spent</button>`}
+              <button type="button" class="btn-secondary" id="btn-dim-bw" disabled>
                 Dim black &amp; white
               </button>
             </div>
-            <button type="button" class="btn-ghost" id="btn-unrestricted">
+            <button
+              type="button"
+              class="btn-ghost"
+              id="btn-unrestricted"
+              disabled${initialActions.showUnrestrictedButton ? "" : " hidden"}
+            >
               ${requireChallenge ? "Unlock with focus challenge\u2026" : "Access fully with no restrictions"}
             </button>
           ` : ""}
@@ -473,7 +731,7 @@
           role="status"
           aria-live="polite"
         >${HELM_DESKTOP_OFFLINE_MESSAGE} \xB7 Browser Guard stays active.</div>
-        ${requireChallenge ? `
+        ${requireChallenge && initialActions.showBypassSection ? `
           <div class="challenge-box" id="helm-challenge-box">
             <div class="challenge-prompt">
               Type this sentence exactly to unlock <span class="domain">${safeDomain}</span>:
@@ -499,26 +757,124 @@
       }, 1e3);
     }
     const desktopStatusEl = shadow.getElementById("helm-desktop-status");
+    const twoMinBtn = shadow.getElementById("btn-two-min");
+    const dimBwBtn = shadow.getElementById("btn-dim-bw");
+    const unrestrictedBtn = shadow.getElementById("btn-unrestricted");
+    if (gateLocked) {
+      const gateStartedAt = Date.now();
+      const gateEl = shadow.getElementById("helm-breathing-gate");
+      const srStatusEl = shadow.getElementById("helm-breathing-sr-status");
+      const ringCountEl = shadow.getElementById("helm-breathing-ring-count");
+      const headlineEl = shadow.getElementById("helm-breathing-headline");
+      const cueEl = shadow.getElementById("helm-breathing-cue");
+      const linearHeadlineEl = shadow.getElementById("helm-breathing-linear-headline");
+      const linearCountEl = shadow.getElementById("helm-breathing-linear-count");
+      const linearFillEl = shadow.getElementById("helm-breathing-linear-fill");
+      const updateBreathingGate = () => {
+        const snap = computeBreathingGateSnapshot(
+          Date.now() - gateStartedAt,
+          reducedMotion,
+          BREATHING_GATE_DURATION_MS
+        );
+        if (gateEl) {
+          gateEl.dataset.phase = snap.phase;
+          gateEl.setAttribute("aria-valuenow", String(Math.round(snap.progress * 100)));
+        }
+        if (linearFillEl) {
+          linearFillEl.style.transform = `scaleX(${snap.progress.toFixed(4)})`;
+        }
+        if (ringCountEl) {
+          const nextCount = snap.isLocked ? String(snap.remainingSeconds) : "\u2713";
+          if (ringCountEl.textContent !== nextCount) ringCountEl.textContent = nextCount;
+        }
+        if (headlineEl && headlineEl.textContent !== snap.headline) {
+          headlineEl.textContent = snap.headline;
+        }
+        if (cueEl && cueEl.textContent !== snap.cueText) {
+          cueEl.textContent = snap.cueText;
+        }
+        if (linearHeadlineEl && linearHeadlineEl.textContent !== snap.headline) {
+          linearHeadlineEl.textContent = snap.headline;
+        }
+        if (linearCountEl) {
+          const nextLinearCount = snap.isLocked ? `${snap.remainingSeconds}s` : "Ready";
+          if (linearCountEl.textContent !== nextLinearCount) {
+            linearCountEl.textContent = nextLinearCount;
+          }
+        }
+        if (!snap.isLocked) {
+          gateLocked = false;
+          if (breathingGateTimer !== null) {
+            window.clearInterval(breathingGateTimer);
+            breathingGateTimer = null;
+          }
+          gateEl?.classList.add("unlocked");
+          if (srStatusEl) {
+            srStatusEl.textContent = "Bypass options unlocked.";
+          }
+          const nextActions = computeSadPipActionState({
+            lockdownActive,
+            isShortsGuard,
+            budgetExhausted,
+            focusActive,
+            desktopConnected,
+            gateLocked: false
+          });
+          if (twoMinBtn) {
+            twoMinBtn.disabled = nextActions.twoMinDisabled;
+          }
+          if (dimBwBtn) {
+            dimBwBtn.disabled = nextActions.dimBwDisabled;
+          }
+          if (unrestrictedBtn) {
+            unrestrictedBtn.disabled = nextActions.unrestrictedDisabled;
+          }
+        }
+      };
+      updateBreathingGate();
+      breathingGateTimer = window.setInterval(updateBreathingGate, 100);
+    }
+    const showOfflineStatus = () => {
+      if (desktopStatusEl) {
+        desktopStatusEl.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \u2014 launch Helm Desktop to switch back.`;
+        desktopStatusEl.classList.remove("hidden");
+      }
+    };
     shadow.getElementById("btn-load-helm")?.addEventListener("click", async () => {
       const res = await sendExtensionMessage(
         {
           type: "FOCUS_HELM",
           closeTab: true,
           fromBlocker: true,
+          reason: "steer_back",
           url: window.location.href
         },
         ext
       );
-      if (!res.ok && desktopStatusEl) {
-        desktopStatusEl.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \u2014 launch Helm Desktop to switch back.`;
-        desktopStatusEl.classList.remove("hidden");
+      if (!res.ok) {
+        showOfflineStatus();
+      }
+    });
+    shadow.getElementById("btn-stuck")?.addEventListener("click", async () => {
+      const res = await sendExtensionMessage(
+        {
+          type: "FOCUS_HELM",
+          closeTab: true,
+          fromBlocker: true,
+          reason: "stuck",
+          url: window.location.href
+        },
+        ext
+      );
+      if (!res.ok) {
+        showOfflineStatus();
       }
     });
     shadow.getElementById("btn-yt-home")?.addEventListener("click", () => {
       window.location.href = "https://www.youtube.com/results?search_query=";
     });
-    shadow.getElementById("btn-two-min")?.addEventListener("click", async () => {
-      if (budgetExhausted) return;
+    twoMinBtn?.addEventListener("click", async () => {
+      if (gateLocked || budgetExhausted) return;
       const res = await sendExtensionMessage(
         {
           type: "SET_SITE_OVERRIDE",
@@ -532,7 +888,8 @@
       setDimMode(false);
       showFloatingPill("two_min", domain, res.override.expiresAt ?? Date.now() + 12e4);
     });
-    shadow.getElementById("btn-dim-bw")?.addEventListener("click", async () => {
+    dimBwBtn?.addEventListener("click", async () => {
+      if (gateLocked) return;
       const res = await sendExtensionMessage(
         {
           type: "SET_SITE_OVERRIDE",
@@ -547,6 +904,7 @@
       showFloatingPill("dim", domain, null);
     });
     const grantUnrestricted = async () => {
+      if (gateLocked || unrestrictedBtn?.hidden) return;
       const res = await sendExtensionMessage(
         {
           type: "SET_SITE_OVERRIDE",
@@ -560,7 +918,8 @@
       setDimMode(false);
       removeBanner();
     };
-    shadow.getElementById("btn-unrestricted")?.addEventListener("click", async () => {
+    unrestrictedBtn?.addEventListener("click", async () => {
+      if (gateLocked || unrestrictedBtn.hidden) return;
       if (requireChallenge) {
         const box = shadow.getElementById("helm-challenge-box");
         const input = shadow.getElementById("helm-challenge-input");
@@ -585,6 +944,7 @@
       });
     }
     document.documentElement.appendChild(host);
+    shadow.getElementById("helm-blocker-card")?.focus({ preventScroll: true });
   }
   async function evaluateBlockStatus() {
     const res = await sendExtensionMessage(
