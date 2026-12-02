@@ -2,11 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import {
+  DEV_BRIDGE_HOST_PERMISSION,
+  PROD_BRIDGE_HOST_PERMISSION,
+  buildManifestForTarget as buildPolicyManifestForTarget,
+  validateBaseManifest,
+} from './manifestPolicy.mjs';
 
+export { DEV_BRIDGE_HOST_PERMISSION, PROD_BRIDGE_HOST_PERMISSION };
 export const PROD_BRIDGE_PORT = 13793;
 export const DEV_BRIDGE_PORT = 23793;
-export const PROD_BRIDGE_HOST_PERMISSION = 'http://127.0.0.1:13793/*';
-export const DEV_BRIDGE_HOST_PERMISSION = 'http://127.0.0.1:23793/*';
 
 const ROOT = process.cwd();
 const PUBLIC = path.join(ROOT, 'public');
@@ -68,39 +73,25 @@ export function validateGeneratedManifestHostPermissions(manifest, env = 'produc
 
 export function buildManifestForTarget(baseManifest, target, env = buildEnv) {
   const cfg = resolveBuildConfig(env);
-  const manifest = structuredClone(baseManifest);
-
-  if (cfg.buildEnv === 'dev') {
-    manifest.name = `${manifest.name} (Dev)`;
-  } else if (cfg.buildEnv === 'staging') {
-    manifest.name = `${manifest.name} (Staging)`;
-  }
-
-  // Strictly lock production & staging to 13793/* and dev to 23793/*
-  manifest.host_permissions = [...cfg.hostPermissions];
-
-  if (target === 'firefox') {
-    manifest.background = {
-      scripts: ['background.js'],
-    };
-    manifest.browser_specific_settings = {
-      gecko: {
-        id: cfg.firefoxGeckoId,
-        strict_min_version: '115.0',
-      },
-    };
-  } else if (target === 'safari') {
-    // Safari Web Extensions do not support the chrome.history API
-    if (Array.isArray(manifest.optional_permissions)) {
-      manifest.optional_permissions = manifest.optional_permissions.filter((p) => p !== 'history');
-      if (manifest.optional_permissions.length === 0) {
-        delete manifest.optional_permissions;
-      }
-    }
-  }
-
+  const manifest = buildPolicyManifestForTarget(baseManifest, target, cfg.buildEnv, {
+    devHostPermissions: cfg.hostPermissions,
+    firefoxGeckoId: cfg.firefoxGeckoId,
+  });
   validateGeneratedManifestHostPermissions(manifest, cfg.buildEnv);
   return manifest;
+}
+
+function verifyManifestIconFiles(outDir, manifest) {
+  const iconPaths = new Set([
+    ...Object.values(manifest.icons ?? {}),
+    ...Object.values(manifest.action?.default_icon ?? {}),
+  ]);
+  for (const relPath of iconPaths) {
+    const absPath = path.join(outDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`Missing icon file referenced by manifest.json: ${relPath}`);
+    }
+  }
 }
 
 function copyStaticAssets(outDir, target, env = buildEnv) {
@@ -111,6 +102,7 @@ function copyStaticAssets(outDir, target, env = buildEnv) {
   fs.mkdirSync(path.join(outDir, 'popup'), { recursive: true });
 
   const baseManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC, 'manifest.json'), 'utf8'));
+  validateBaseManifest(baseManifest);
   const targetManifest = buildManifestForTarget(baseManifest, target, cfg.buildEnv);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(targetManifest, null, 2) + '\n');
 
@@ -122,6 +114,7 @@ function copyStaticAssets(outDir, target, env = buildEnv) {
       fs.copyFileSync(srcIcon, path.join(outDir, 'icons', `icon-${size}.png`));
     }
   }
+  verifyManifestIconFiles(outDir, targetManifest);
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.html'), path.join(outDir, 'popup/popup.html'));
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup/popup.css'));
 }
