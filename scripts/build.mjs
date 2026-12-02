@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+
+export const PROD_BRIDGE_PORT = 13793;
+export const DEV_BRIDGE_PORT = 23793;
+export const PROD_BRIDGE_HOST_PERMISSION = 'http://127.0.0.1:13793/*';
+export const DEV_BRIDGE_HOST_PERMISSION = 'http://127.0.0.1:23793/*';
 
 const ROOT = process.cwd();
 const PUBLIC = path.join(ROOT, 'public');
@@ -15,14 +21,63 @@ const BROWSER_OUT_DIRS = {
   safari: path.join(ROOT, 'dist-safari'),
 };
 
-function buildManifestForTarget(baseManifest, target) {
+export function resolveBuildConfig(env = buildEnv) {
+  if (env === 'dev') {
+    return {
+      buildEnv: 'dev',
+      bridgePort: DEV_BRIDGE_PORT,
+      bridgeBaseUrl: `http://127.0.0.1:${DEV_BRIDGE_PORT}`,
+      hostPermissions: [DEV_BRIDGE_HOST_PERMISSION],
+      iconPrefix: 'icon-dev',
+      firefoxGeckoId: 'helm-companion-dev@helmapp.com',
+    };
+  }
+  if (env === 'staging') {
+    return {
+      buildEnv: 'staging',
+      bridgePort: PROD_BRIDGE_PORT,
+      bridgeBaseUrl: `http://127.0.0.1:${PROD_BRIDGE_PORT}`,
+      hostPermissions: [PROD_BRIDGE_HOST_PERMISSION],
+      iconPrefix: 'icon-staging',
+      firefoxGeckoId: 'helm-companion@helmapp.com',
+    };
+  }
+  return {
+    buildEnv: 'production',
+    bridgePort: PROD_BRIDGE_PORT,
+    bridgeBaseUrl: `http://127.0.0.1:${PROD_BRIDGE_PORT}`,
+    hostPermissions: [PROD_BRIDGE_HOST_PERMISSION],
+    iconPrefix: 'icon',
+    firefoxGeckoId: 'helm-companion@helmapp.com',
+  };
+}
+
+export function validateGeneratedManifestHostPermissions(manifest, env = 'production') {
+  const hostPermissions = manifest?.host_permissions;
+  const expected = env === 'dev' ? DEV_BRIDGE_HOST_PERMISSION : PROD_BRIDGE_HOST_PERMISSION;
+  if (
+    !Array.isArray(hostPermissions) ||
+    hostPermissions.length !== 1 ||
+    hostPermissions[0] !== expected
+  ) {
+    throw new Error(
+      `Manifest host_permissions policy violation for env="${env}": expected ["${expected}"], got ${JSON.stringify(hostPermissions)}`,
+    );
+  }
+}
+
+export function buildManifestForTarget(baseManifest, target, env = buildEnv) {
+  const cfg = resolveBuildConfig(env);
   const manifest = structuredClone(baseManifest);
 
-  if (buildEnv === 'dev') {
+  if (cfg.buildEnv === 'dev') {
     manifest.name = `${manifest.name} (Dev)`;
-  } else if (buildEnv === 'staging') {
+  } else if (cfg.buildEnv === 'staging') {
     manifest.name = `${manifest.name} (Staging)`;
   }
+
+  // Strictly lock production & staging to 13793/* and dev to 23793/*
+  manifest.host_permissions = [...cfg.hostPermissions];
 
   if (target === 'firefox') {
     manifest.background = {
@@ -30,7 +85,7 @@ function buildManifestForTarget(baseManifest, target) {
     };
     manifest.browser_specific_settings = {
       gecko: {
-        id: 'helm-companion@helmapp.com',
+        id: cfg.firefoxGeckoId,
         strict_min_version: '115.0',
       },
     };
@@ -44,24 +99,23 @@ function buildManifestForTarget(baseManifest, target) {
     }
   }
 
+  validateGeneratedManifestHostPermissions(manifest, cfg.buildEnv);
   return manifest;
 }
 
-function copyStaticAssets(outDir, target) {
+function copyStaticAssets(outDir, target, env = buildEnv) {
+  const cfg = resolveBuildConfig(env);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.mkdirSync(path.join(outDir, 'icons'), { recursive: true });
   fs.mkdirSync(path.join(outDir, 'popup'), { recursive: true });
 
   const baseManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC, 'manifest.json'), 'utf8'));
-  const targetManifest = buildManifestForTarget(baseManifest, target);
+  const targetManifest = buildManifestForTarget(baseManifest, target, cfg.buildEnv);
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(targetManifest, null, 2) + '\n');
 
-  const iconPrefix =
-    buildEnv === 'dev' ? 'icon-dev' : buildEnv === 'staging' ? 'icon-staging' : 'icon';
-
   for (const size of [16, 48, 128]) {
-    const preferredIcon = path.join(PUBLIC, 'icons', `${iconPrefix}-${size}.png`);
+    const preferredIcon = path.join(PUBLIC, 'icons', `${cfg.iconPrefix}-${size}.png`);
     const fallbackIcon = path.join(PUBLIC, 'icons', `icon-${size}.png`);
     const srcIcon = fs.existsSync(preferredIcon) ? preferredIcon : fallbackIcon;
     if (fs.existsSync(srcIcon)) {
@@ -72,14 +126,17 @@ function copyStaticAssets(outDir, target) {
   fs.copyFileSync(path.join(ROOT, 'src/popup/popup.css'), path.join(outDir, 'popup/popup.css'));
 }
 
-function createEsbuildTargets(outDir) {
+function createEsbuildTargets(outDir, env = buildEnv) {
+  const cfg = resolveBuildConfig(env);
+  const nonProd = cfg.buildEnv === 'dev' || cfg.buildEnv === 'staging';
   const commonOptions = {
     bundle: true,
-    sourcemap: isDev || isStaging,
+    sourcemap: nonProd,
     target: ['chrome120', 'firefox115', 'safari16'],
     logLevel: 'info',
     define: {
-      __HELM_ENV__: JSON.stringify(buildEnv),
+      __HELM_ENV__: JSON.stringify(cfg.buildEnv),
+      __HELM_BRIDGE_URL__: JSON.stringify(cfg.bridgeBaseUrl),
     },
   };
 
@@ -123,7 +180,9 @@ async function run() {
   }
 }
 
-run().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

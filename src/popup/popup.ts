@@ -1,4 +1,4 @@
-import { getExtensionAppEnv } from '../shared/appEnv';
+import { getBridgePort, getExtensionAppEnv } from '../shared/appEnv';
 import { detectBrowserName, getExtensionApi } from '../shared/browserApi';
 import type { CreateTaskFromExtensionPayload, TaskBucket, TaskPriority } from '../shared/protocol';
 import { parseRapidTaskInput } from '../shared/taskParser';
@@ -88,7 +88,7 @@ function renderEnvBadge(): void {
   }
   envBadgeEl.textContent = env === 'dev' ? 'DEV' : 'STAGING';
   envBadgeEl.className = `env-badge ${env}`;
-  envBadgeEl.title = `Helm Extension ${env === 'dev' ? 'Development' : 'Staging'} build`;
+  envBadgeEl.title = `Helm Extension ${env === 'dev' ? 'Development' : 'Staging'} build (127.0.0.1:${getBridgePort(env)})`;
 }
 
 async function init(): Promise<void> {

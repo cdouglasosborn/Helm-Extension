@@ -56,6 +56,30 @@
     await api.alarms.create(name, { periodInMinutes: safePeriod });
   }
 
+  // src/shared/appEnv.ts
+  var PROD_BRIDGE_PORT = 13793;
+  var DEV_BRIDGE_PORT = 23793;
+  var PROD_OAUTH_LOOPBACK_PORT = 13791;
+  var DEV_OAUTH_LOOPBACK_PORT = 23791;
+  function getExtensionAppEnv() {
+    const raw = (true ? "production" : "production").trim().toLowerCase();
+    if (raw === "dev" || raw === "development") return "dev";
+    if (raw === "staging" || raw === "stage") return "staging";
+    return "production";
+  }
+  function getBridgePort(env = getExtensionAppEnv()) {
+    return env === "dev" ? DEV_BRIDGE_PORT : PROD_BRIDGE_PORT;
+  }
+  function getBridgeBaseUrl(env) {
+    if (env === void 0 && true && "http://127.0.0.1:13793".trim().length > 0) {
+      return "http://127.0.0.1:13793".trim().replace(/\/+$/, "");
+    }
+    return `http://127.0.0.1:${getBridgePort(env ?? getExtensionAppEnv())}`;
+  }
+  function getOAuthLoopbackPort(env = getExtensionAppEnv()) {
+    return env === "dev" ? DEV_OAUTH_LOOPBACK_PORT : PROD_OAUTH_LOOPBACK_PORT;
+  }
+
   // src/shared/domains.ts
   var CHALLENGE_PHRASES = [
     "I am choosing this detour over my planned focus block.",
@@ -310,11 +334,11 @@
     const primary = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
     return primary.charAt(0).toUpperCase() + primary.slice(1);
   }
-  function isHelmOAuthCallbackUrl(rawUrl) {
+  function isHelmOAuthCallbackUrl(rawUrl, env = getExtensionAppEnv()) {
     if (!rawUrl) return false;
     try {
       const parsed = new URL(rawUrl);
-      if ((parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && parsed.port === "13791" && parsed.pathname === "/callback") {
+      if ((parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && parsed.port === String(getOAuthLoopbackPort(env)) && parsed.pathname === "/callback") {
         return true;
       }
       return false;
@@ -462,7 +486,7 @@
   }
 
   // src/shared/protocol.ts
-  var HELM_BRIDGE_BASE_URL = "http://127.0.0.1:13793";
+  var HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
 
   // src/background/index.ts
   var ext = getExtensionApi();

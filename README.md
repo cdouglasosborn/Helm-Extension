@@ -27,8 +27,9 @@ pnpm install
 pnpm --filter helm-extension icons          # Regenerate 16/48/128 PNG icons
 pnpm --filter helm-extension typecheck
 pnpm --filter helm-extension test
-pnpm --filter helm-extension build          # dist/, dist-firefox/, dist-safari/
-pnpm --filter helm-extension build:dev      # Grayscale DEV icons + popup badge
+pnpm --filter helm-extension build          # dist/, dist-firefox/, dist-safari/ (prod, hard-locked to 127.0.0.1:13793/*)
+pnpm --filter helm-extension build:prod     # Alias for production build
+pnpm --filter helm-extension build:dev      # Grayscale DEV icons + popup badge + http://127.0.0.1:23793/* target & host_permissions
 pnpm --filter helm-extension build:staging  # Grayscale STG icons + STAGING badge
 pnpm --filter helm-extension zip:all        # Clean store ZIPs (no .map/dev files)
 ```
