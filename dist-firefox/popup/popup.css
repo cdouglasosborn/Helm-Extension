@@ -182,6 +182,7 @@ body {
   border-radius: 9999px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   color: var(--muted);
@@ -219,6 +220,27 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.offline-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.offline-banner-title {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.offline-banner-body {
+  color: var(--text-secondary);
 }
 
 .form {

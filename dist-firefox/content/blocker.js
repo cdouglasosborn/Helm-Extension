@@ -5,6 +5,48 @@
     const g = globalThis;
     return g.browser ?? g.chrome ?? chrome;
   }
+  async function sendExtensionMessage(message, api = getExtensionApi()) {
+    try {
+      const response = await api.runtime.sendMessage(message);
+      if (response && typeof response === "object" && "ok" in response) {
+        return response;
+      }
+      return {
+        ok: false,
+        desktopReachable: false,
+        error: "No response from Helm background service worker"
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        desktopReachable: false,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  }
+
+  // src/shared/appEnv.ts
+  var PROD_BRIDGE_PORT = 13793;
+  var DEV_BRIDGE_PORT = 23793;
+  function getExtensionAppEnv() {
+    const raw = (true ? "production" : "production").trim().toLowerCase();
+    if (raw === "dev" || raw === "development") return "dev";
+    if (raw === "staging" || raw === "stage") return "staging";
+    return "production";
+  }
+  function getBridgePort(env = getExtensionAppEnv()) {
+    return env === "dev" ? DEV_BRIDGE_PORT : PROD_BRIDGE_PORT;
+  }
+  function getBridgeBaseUrl(env) {
+    if (env === void 0 && true && "http://127.0.0.1:13793".trim().length > 0) {
+      return "http://127.0.0.1:13793".trim().replace(/\/+$/, "");
+    }
+    return `http://127.0.0.1:${getBridgePort(env ?? getExtensionAppEnv())}`;
+  }
+
+  // src/shared/protocol.ts
+  var HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
+  var HELM_DESKTOP_OFFLINE_MESSAGE = "Helm Desktop not running";
 
   // src/content/blocker.ts
   var ext = getExtensionApi();
@@ -13,6 +55,7 @@
   var DIM_STYLE_ID = "helm-dim-bw-style";
   var CALM_STYLE_ID = "helm-calm-mode-style";
   var countdownTimer = null;
+  var pillFeedbackTimer = null;
   var lockdownTimer = null;
   function setCalmModeCss(css) {
     const existing = document.getElementById(CALM_STYLE_ID);
@@ -100,6 +143,10 @@
       window.clearInterval(countdownTimer);
       countdownTimer = null;
     }
+    if (pillFeedbackTimer !== null) {
+      window.clearTimeout(pillFeedbackTimer);
+      pillFeedbackTimer = null;
+    }
     const existing = document.getElementById(BANNER_HOST_ID);
     if (existing) existing.remove();
   }
@@ -185,8 +232,19 @@
       <button id="helm-pill-open-btn" type="button">Open Helm</button>
     </div>
   `;
-    shadow.getElementById("helm-pill-open-btn")?.addEventListener("click", async () => {
-      await ext.runtime.sendMessage({ type: "FOCUS_HELM", closeTab: false });
+    const openBtn = shadow.getElementById("helm-pill-open-btn");
+    openBtn?.addEventListener("click", async () => {
+      const res = await sendExtensionMessage({ type: "FOCUS_HELM", closeTab: false }, ext);
+      if (!res.ok && openBtn) {
+        openBtn.textContent = HELM_DESKTOP_OFFLINE_MESSAGE;
+        if (pillFeedbackTimer !== null) {
+          window.clearTimeout(pillFeedbackTimer);
+        }
+        pillFeedbackTimer = window.setTimeout(() => {
+          openBtn.textContent = "Open Helm";
+          pillFeedbackTimer = null;
+        }, 3e3);
+      }
     });
     document.documentElement.appendChild(host);
     renderPill();
@@ -205,7 +263,15 @@
     return `${mins}:${String(secs).padStart(2, "0")}`;
   }
   function showBlockerOverlay(domain, status) {
-    if (document.getElementById(OVERLAY_HOST_ID)) return;
+    const existingHost = document.getElementById(OVERLAY_HOST_ID);
+    if (existingHost) {
+      const existingStatus = existingHost.shadowRoot?.getElementById("helm-desktop-status");
+      if (existingStatus) {
+        existingStatus.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \xB7 Browser Guard stays active.`;
+        existingStatus.classList.toggle("hidden", status.desktopConnected);
+      }
+      return;
+    }
     removeBanner();
     setDimMode(false);
     const lockdownActive = Boolean(status.lockdownActive && status.lockdownUntilMs && status.lockdownUntilMs > Date.now());
@@ -365,6 +431,17 @@
         outline: none;
       }
       .challenge-input:focus { border-color: #8b5cf6; }
+      .desktop-status {
+        margin-top: 12px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #d4d4d8;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      .desktop-status.hidden { display: none; }
     </style>
     <div class="backdrop" role="dialog" aria-modal="true" aria-labelledby="helm-blocker-title">
       <div class="card">
@@ -390,6 +467,12 @@
           ` : ""}
           ${isShortsGuard ? `<button type="button" class="btn-secondary" id="btn-yt-home">Go to YouTube search</button>` : ""}
         </div>
+        <div
+          id="helm-desktop-status"
+          class="desktop-status${status.desktopConnected ? " hidden" : ""}"
+          role="status"
+          aria-live="polite"
+        >${HELM_DESKTOP_OFFLINE_MESSAGE} \xB7 Browser Guard stays active.</div>
         ${requireChallenge ? `
           <div class="challenge-box" id="helm-challenge-box">
             <div class="challenge-prompt">
@@ -415,47 +498,64 @@
         }
       }, 1e3);
     }
+    const desktopStatusEl = shadow.getElementById("helm-desktop-status");
     shadow.getElementById("btn-load-helm")?.addEventListener("click", async () => {
-      await ext.runtime.sendMessage({
-        type: "FOCUS_HELM",
-        closeTab: true,
-        fromBlocker: true,
-        url: window.location.href
-      });
+      const res = await sendExtensionMessage(
+        {
+          type: "FOCUS_HELM",
+          closeTab: true,
+          fromBlocker: true,
+          url: window.location.href
+        },
+        ext
+      );
+      if (!res.ok && desktopStatusEl) {
+        desktopStatusEl.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} \u2014 launch Helm Desktop to switch back.`;
+        desktopStatusEl.classList.remove("hidden");
+      }
     });
     shadow.getElementById("btn-yt-home")?.addEventListener("click", () => {
       window.location.href = "https://www.youtube.com/results?search_query=";
     });
     shadow.getElementById("btn-two-min")?.addEventListener("click", async () => {
       if (budgetExhausted) return;
-      const res = await ext.runtime.sendMessage({
-        type: "SET_SITE_OVERRIDE",
-        url: window.location.href,
-        mode: "two_min"
-      });
-      if (!res?.ok) return;
+      const res = await sendExtensionMessage(
+        {
+          type: "SET_SITE_OVERRIDE",
+          url: window.location.href,
+          mode: "two_min"
+        },
+        ext
+      );
+      if (!res.ok) return;
       removeOverlay();
       setDimMode(false);
-      showFloatingPill("two_min", domain, res?.override?.expiresAt ?? Date.now() + 12e4);
+      showFloatingPill("two_min", domain, res.override.expiresAt ?? Date.now() + 12e4);
     });
     shadow.getElementById("btn-dim-bw")?.addEventListener("click", async () => {
-      const res = await ext.runtime.sendMessage({
-        type: "SET_SITE_OVERRIDE",
-        url: window.location.href,
-        mode: "dim"
-      });
-      if (!res?.ok) return;
+      const res = await sendExtensionMessage(
+        {
+          type: "SET_SITE_OVERRIDE",
+          url: window.location.href,
+          mode: "dim"
+        },
+        ext
+      );
+      if (!res.ok) return;
       removeOverlay();
       setDimMode(true);
       showFloatingPill("dim", domain, null);
     });
     const grantUnrestricted = async () => {
-      const res = await ext.runtime.sendMessage({
-        type: "SET_SITE_OVERRIDE",
-        url: window.location.href,
-        mode: "unrestricted"
-      });
-      if (!res?.ok) return;
+      const res = await sendExtensionMessage(
+        {
+          type: "SET_SITE_OVERRIDE",
+          url: window.location.href,
+          mode: "unrestricted"
+        },
+        ext
+      );
+      if (!res.ok) return;
       removeOverlay();
       setDimMode(false);
       removeBanner();
@@ -487,36 +587,37 @@
     document.documentElement.appendChild(host);
   }
   async function evaluateBlockStatus() {
-    try {
-      const res = await ext.runtime.sendMessage({
+    const res = await sendExtensionMessage(
+      {
         type: "GET_BLOCK_STATUS",
         url: window.location.href
-      });
-      if (!res?.ok) return;
-      setCalmModeCss(res.calmModeCss);
-      if ((res.shouldBlock || res.isBlockedShortRoute) && res.domain) {
-        showBlockerOverlay(res.domain, res);
-      } else if (res.blockMode === "budget" && res.domain) {
-        removeOverlay();
-        setDimMode(false);
-        showFloatingPill("budget", res.domain, null, res.dailyBudgetRemainingSeconds ?? null);
-      } else if (res.blockMode === "dim" && res.domain) {
-        removeOverlay();
-        setDimMode(true);
-        showFloatingPill("dim", res.domain, null);
-      } else if (res.blockMode === "two_min" && res.domain) {
-        removeOverlay();
-        setDimMode(false);
-        showFloatingPill("two_min", res.domain, res.overrideExpiresAt ?? null);
-      } else {
-        removeOverlay();
-        setDimMode(false);
-        removeBanner();
-      }
-    } catch {
+      },
+      ext
+    );
+    if (!res.ok) return;
+    setCalmModeCss(res.calmModeCss);
+    if ((res.shouldBlock || res.isBlockedShortRoute) && res.domain) {
+      showBlockerOverlay(res.domain, res);
+    } else if (res.blockMode === "budget" && res.domain) {
+      removeOverlay();
+      setDimMode(false);
+      showFloatingPill("budget", res.domain, null, res.dailyBudgetRemainingSeconds ?? null);
+    } else if (res.blockMode === "dim" && res.domain) {
+      removeOverlay();
+      setDimMode(true);
+      showFloatingPill("dim", res.domain, null);
+    } else if (res.blockMode === "two_min" && res.domain) {
+      removeOverlay();
+      setDimMode(false);
+      showFloatingPill("two_min", res.domain, res.overrideExpiresAt ?? null);
+    } else {
+      removeOverlay();
+      setDimMode(false);
+      removeBanner();
     }
   }
-  ext.runtime.onMessage.addListener((message) => {
+  ext.runtime.onMessage.addListener((rawMessage) => {
+    const message = rawMessage;
     if (message?.type === "BLOCKLIST_UPDATED" || message?.type === "RECHECK_BLOCK_STATUS") {
       void evaluateBlockStatus();
     }

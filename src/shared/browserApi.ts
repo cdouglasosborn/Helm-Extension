@@ -1,3 +1,8 @@
+import type {
+  ExtensionRuntimeMessage,
+  ExtensionRuntimeResponse,
+} from './protocol';
+
 /**
  * Cross-browser WebExtension compatibility layer.
  * Supports Chrome, Edge, Brave, Arc, Opera, Vivaldi (Chromium MV3),
@@ -112,4 +117,53 @@ export async function createRepeatingAlarmSafe(
       ? Math.max(1, periodInMinutes)
       : periodInMinutes;
   await api.alarms.create(name, { periodInMinutes: safePeriod });
+}
+
+/**
+ * Creates a repeating alarm only if it is not already registered, preventing
+ * service-worker wakeups from resetting existing alarm schedules.
+ */
+export async function ensureRepeatingAlarmSafe(
+  name: string,
+  periodInMinutes: number,
+): Promise<void> {
+  const api = getExtensionApi();
+  if (api.alarms?.get) {
+    try {
+      const existing = await api.alarms.get(name);
+      if (existing) return;
+    } catch {
+      // Fall through and recreate alarm
+    }
+  }
+  await createRepeatingAlarmSafe(name, periodInMinutes);
+}
+
+/**
+ * Sends a typed runtime message from popup or content scripts to the MV3 service worker.
+ * Never throws on context invalidation or closed message ports — returns `{ ok: false }` instead.
+ */
+export async function sendExtensionMessage<M extends ExtensionRuntimeMessage>(
+  message: M,
+  api: typeof chrome = getExtensionApi(),
+): Promise<ExtensionRuntimeResponse<M['type']>> {
+  try {
+    const response = (await api.runtime.sendMessage(message)) as
+      | ExtensionRuntimeResponse<M['type']>
+      | undefined;
+    if (response && typeof response === 'object' && 'ok' in response) {
+      return response;
+    }
+    return {
+      ok: false,
+      desktopReachable: false,
+      error: 'No response from Helm background service worker',
+    } as ExtensionRuntimeResponse<M['type']>;
+  } catch (err) {
+    return {
+      ok: false,
+      desktopReachable: false,
+      error: err instanceof Error ? err.message : String(err),
+    } as ExtensionRuntimeResponse<M['type']>;
+  }
 }

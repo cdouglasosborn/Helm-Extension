@@ -8,7 +8,12 @@
  *  4. Access fully with no restrictions
  */
 
-import { getExtensionApi } from '../shared/browserApi';
+import { getExtensionApi, sendExtensionMessage } from '../shared/browserApi';
+import {
+  HELM_DESKTOP_OFFLINE_MESSAGE,
+  type BlockStatusSnapshot,
+  type ExtensionTabMessage,
+} from '../shared/protocol';
 
 const ext = getExtensionApi();
 const OVERLAY_HOST_ID = 'helm-procrastination-blocker-host';
@@ -17,27 +22,8 @@ const DIM_STYLE_ID = 'helm-dim-bw-style';
 const CALM_STYLE_ID = 'helm-calm-mode-style';
 
 let countdownTimer: number | null = null;
+let pillFeedbackTimer: number | null = null;
 let lockdownTimer: number | null = null;
-
-interface BlockStatusResponse {
-  ok: boolean;
-  domain: string | null;
-  isProcrastinationSite: boolean;
-  shouldBlock: boolean;
-  blockMode: 'none' | 'blocked' | 'two_min' | 'dim' | 'unrestricted' | 'budget';
-  overrideExpiresAt: number | null;
-  windowReason?: string | null;
-  lockdownActive?: boolean;
-  lockdownUntilMs?: number | null;
-  requireChallenge?: boolean;
-  challengePhrase?: string;
-  dailyBudgetMinutes?: number | null;
-  dailyBudgetRemainingSeconds?: number | null;
-  budgetExhausted?: boolean;
-  calmModeCss?: string | null;
-  calmPlatform?: string | null;
-  isBlockedShortRoute?: boolean;
-}
 
 function setCalmModeCss(css: string | null | undefined): void {
   const existing = document.getElementById(CALM_STYLE_ID);
@@ -127,6 +113,10 @@ function removeBanner(): void {
   if (countdownTimer !== null) {
     window.clearInterval(countdownTimer);
     countdownTimer = null;
+  }
+  if (pillFeedbackTimer !== null) {
+    window.clearTimeout(pillFeedbackTimer);
+    pillFeedbackTimer = null;
   }
   const existing = document.getElementById(BANNER_HOST_ID);
   if (existing) existing.remove();
@@ -230,8 +220,19 @@ function showFloatingPill(
     </div>
   `;
 
-  shadow.getElementById('helm-pill-open-btn')?.addEventListener('click', async () => {
-    await ext.runtime.sendMessage({ type: 'FOCUS_HELM', closeTab: false });
+  const openBtn = shadow.getElementById('helm-pill-open-btn') as HTMLButtonElement | null;
+  openBtn?.addEventListener('click', async () => {
+    const res = await sendExtensionMessage({ type: 'FOCUS_HELM', closeTab: false }, ext);
+    if (!res.ok && openBtn) {
+      openBtn.textContent = HELM_DESKTOP_OFFLINE_MESSAGE;
+      if (pillFeedbackTimer !== null) {
+        window.clearTimeout(pillFeedbackTimer);
+      }
+      pillFeedbackTimer = window.setTimeout(() => {
+        openBtn.textContent = 'Open Helm';
+        pillFeedbackTimer = null;
+      }, 3000);
+    }
   });
 
   document.documentElement.appendChild(host);
@@ -252,8 +253,16 @@ function formatDurationMs(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
-  if (document.getElementById(OVERLAY_HOST_ID)) return;
+function showBlockerOverlay(domain: string, status: BlockStatusSnapshot): void {
+  const existingHost = document.getElementById(OVERLAY_HOST_ID);
+  if (existingHost) {
+    const existingStatus = existingHost.shadowRoot?.getElementById('helm-desktop-status');
+    if (existingStatus) {
+      existingStatus.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} · Browser Guard stays active.`;
+      existingStatus.classList.toggle('hidden', status.desktopConnected);
+    }
+    return;
+  }
   removeBanner();
   setDimMode(false);
 
@@ -438,6 +447,17 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
         outline: none;
       }
       .challenge-input:focus { border-color: #8b5cf6; }
+      .desktop-status {
+        margin-top: 12px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #d4d4d8;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      .desktop-status.hidden { display: none; }
     </style>
     <div class="backdrop" role="dialog" aria-modal="true" aria-labelledby="helm-blocker-title">
       <div class="card">
@@ -479,6 +499,12 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
               : ''
           }
         </div>
+        <div
+          id="helm-desktop-status"
+          class="desktop-status${status.desktopConnected ? ' hidden' : ''}"
+          role="status"
+          aria-live="polite"
+        >${HELM_DESKTOP_OFFLINE_MESSAGE} · Browser Guard stays active.</div>
         ${
           requireChallenge
             ? `
@@ -510,13 +536,22 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
     }, 1000);
   }
 
+  const desktopStatusEl = shadow.getElementById('helm-desktop-status');
+
   shadow.getElementById('btn-load-helm')?.addEventListener('click', async () => {
-    await ext.runtime.sendMessage({
-      type: 'FOCUS_HELM',
-      closeTab: true,
-      fromBlocker: true,
-      url: window.location.href,
-    });
+    const res = await sendExtensionMessage(
+      {
+        type: 'FOCUS_HELM',
+        closeTab: true,
+        fromBlocker: true,
+        url: window.location.href,
+      },
+      ext,
+    );
+    if (!res.ok && desktopStatusEl) {
+      desktopStatusEl.textContent = `${HELM_DESKTOP_OFFLINE_MESSAGE} — launch Helm Desktop to switch back.`;
+      desktopStatusEl.classList.remove('hidden');
+    }
   });
 
   shadow.getElementById('btn-yt-home')?.addEventListener('click', () => {
@@ -525,36 +560,45 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
 
   shadow.getElementById('btn-two-min')?.addEventListener('click', async () => {
     if (budgetExhausted) return;
-    const res = await ext.runtime.sendMessage({
-      type: 'SET_SITE_OVERRIDE',
-      url: window.location.href,
-      mode: 'two_min',
-    });
-    if (!res?.ok) return;
+    const res = await sendExtensionMessage(
+      {
+        type: 'SET_SITE_OVERRIDE',
+        url: window.location.href,
+        mode: 'two_min',
+      },
+      ext,
+    );
+    if (!res.ok) return;
     removeOverlay();
     setDimMode(false);
-    showFloatingPill('two_min', domain, res?.override?.expiresAt ?? Date.now() + 120_000);
+    showFloatingPill('two_min', domain, res.override.expiresAt ?? Date.now() + 120_000);
   });
 
   shadow.getElementById('btn-dim-bw')?.addEventListener('click', async () => {
-    const res = await ext.runtime.sendMessage({
-      type: 'SET_SITE_OVERRIDE',
-      url: window.location.href,
-      mode: 'dim',
-    });
-    if (!res?.ok) return;
+    const res = await sendExtensionMessage(
+      {
+        type: 'SET_SITE_OVERRIDE',
+        url: window.location.href,
+        mode: 'dim',
+      },
+      ext,
+    );
+    if (!res.ok) return;
     removeOverlay();
     setDimMode(true);
     showFloatingPill('dim', domain, null);
   });
 
   const grantUnrestricted = async () => {
-    const res = await ext.runtime.sendMessage({
-      type: 'SET_SITE_OVERRIDE',
-      url: window.location.href,
-      mode: 'unrestricted',
-    });
-    if (!res?.ok) return;
+    const res = await sendExtensionMessage(
+      {
+        type: 'SET_SITE_OVERRIDE',
+        url: window.location.href,
+        mode: 'unrestricted',
+      },
+      ext,
+    );
+    if (!res.ok) return;
     removeOverlay();
     setDimMode(false);
     removeBanner();
@@ -590,40 +634,40 @@ function showBlockerOverlay(domain: string, status: BlockStatusResponse): void {
 }
 
 async function evaluateBlockStatus(): Promise<void> {
-  try {
-    const res = (await ext.runtime.sendMessage({
+  const res = await sendExtensionMessage(
+    {
       type: 'GET_BLOCK_STATUS',
       url: window.location.href,
-    })) as BlockStatusResponse | undefined;
-    if (!res?.ok) return;
+    },
+    ext,
+  );
+  if (!res.ok) return;
 
-    setCalmModeCss(res.calmModeCss);
+  setCalmModeCss(res.calmModeCss);
 
-    if ((res.shouldBlock || res.isBlockedShortRoute) && res.domain) {
-      showBlockerOverlay(res.domain, res);
-    } else if (res.blockMode === 'budget' && res.domain) {
-      removeOverlay();
-      setDimMode(false);
-      showFloatingPill('budget', res.domain, null, res.dailyBudgetRemainingSeconds ?? null);
-    } else if (res.blockMode === 'dim' && res.domain) {
-      removeOverlay();
-      setDimMode(true);
-      showFloatingPill('dim', res.domain, null);
-    } else if (res.blockMode === 'two_min' && res.domain) {
-      removeOverlay();
-      setDimMode(false);
-      showFloatingPill('two_min', res.domain, res.overrideExpiresAt ?? null);
-    } else {
-      removeOverlay();
-      setDimMode(false);
-      removeBanner();
-    }
-  } catch {
-    // Extension context invalidated during reload
+  if ((res.shouldBlock || res.isBlockedShortRoute) && res.domain) {
+    showBlockerOverlay(res.domain, res);
+  } else if (res.blockMode === 'budget' && res.domain) {
+    removeOverlay();
+    setDimMode(false);
+    showFloatingPill('budget', res.domain, null, res.dailyBudgetRemainingSeconds ?? null);
+  } else if (res.blockMode === 'dim' && res.domain) {
+    removeOverlay();
+    setDimMode(true);
+    showFloatingPill('dim', res.domain, null);
+  } else if (res.blockMode === 'two_min' && res.domain) {
+    removeOverlay();
+    setDimMode(false);
+    showFloatingPill('two_min', res.domain, res.overrideExpiresAt ?? null);
+  } else {
+    removeOverlay();
+    setDimMode(false);
+    removeBanner();
   }
 }
 
-ext.runtime.onMessage.addListener((message) => {
+ext.runtime.onMessage.addListener((rawMessage) => {
+  const message = rawMessage as ExtensionTabMessage | undefined;
   if (message?.type === 'BLOCKLIST_UPDATED' || message?.type === 'RECHECK_BLOCK_STATUS') {
     void evaluateBlockStatus();
   }

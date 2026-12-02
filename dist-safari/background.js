@@ -55,6 +55,17 @@
     const safePeriod = browser === "Firefox" || browser === "Safari" ? Math.max(1, periodInMinutes) : periodInMinutes;
     await api.alarms.create(name, { periodInMinutes: safePeriod });
   }
+  async function ensureRepeatingAlarmSafe(name, periodInMinutes) {
+    const api = getExtensionApi();
+    if (api.alarms?.get) {
+      try {
+        const existing = await api.alarms.get(name);
+        if (existing) return;
+      } catch {
+      }
+    }
+    await createRepeatingAlarmSafe(name, periodInMinutes);
+  }
 
   // src/shared/appEnv.ts
   var PROD_BRIDGE_PORT = 13793;
@@ -487,12 +498,115 @@
 
   // src/shared/protocol.ts
   var HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
+  var HELM_BRIDGE_TIMEOUT_MS = 3e3;
+  var HELM_DESKTOP_OFFLINE_MESSAGE = "Helm Desktop not running";
+
+  // src/background/bridgeClient.ts
+  var STORAGE_CONNECTED_KEY = "helm_desktop_connected";
+  var BRIDGE_REQUEST_TIMEOUT_MS = HELM_BRIDGE_TIMEOUT_MS;
+  function isTimeoutError(err) {
+    if (!(err instanceof Error)) return false;
+    return err.name === "TimeoutError" || err.name === "AbortError";
+  }
+  function createBridgeSignal(timeoutMs, callerSignal) {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    if (callerSignal && typeof AbortSignal.any === "function") {
+      return AbortSignal.any([callerSignal, timeoutSignal]);
+    }
+    return timeoutSignal;
+  }
+  async function persistConnectedState(connected, customSetter) {
+    try {
+      if (customSetter) {
+        await customSetter(connected);
+        return;
+      }
+      const ext2 = getExtensionApi();
+      await ext2.storage.local.set({ [STORAGE_CONNECTED_KEY]: connected });
+    } catch {
+    }
+  }
+  function resolveExtensionVersion(explicit) {
+    if (explicit) return explicit;
+    try {
+      return getExtensionApi().runtime.getManifest().version;
+    } catch {
+      return "0.0.0";
+    }
+  }
+  async function isDesktopConnected(storage) {
+    try {
+      const area = storage ?? getExtensionApi().storage.local;
+      const stored = await area.get(STORAGE_CONNECTED_KEY);
+      return Boolean(stored[STORAGE_CONNECTED_KEY]);
+    } catch {
+      return false;
+    }
+  }
+  async function bridgeFetch(path, options, deps) {
+    if (!path.startsWith("/api/extension/")) {
+      return {
+        ok: false,
+        reason: "unreachable",
+        error: `Invalid Helm bridge path: ${path}`
+      };
+    }
+    const baseUrl = deps?.baseUrl ?? HELM_BRIDGE_BASE_URL;
+    const timeoutMs = deps?.timeoutMs ?? BRIDGE_REQUEST_TIMEOUT_MS;
+    const fetchFn = deps?.fetchImpl ?? fetch;
+    try {
+      const signal = createBridgeSignal(timeoutMs, options?.signal);
+      const res = await fetchFn(`${baseUrl}${path}`, {
+        ...options,
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Helm-Extension-Version": resolveExtensionVersion(deps?.extensionVersion),
+          ...options?.headers ?? {}
+        }
+      });
+      if (!res.ok) {
+        await persistConnectedState(false, deps?.setConnected);
+        return {
+          ok: false,
+          status: res.status,
+          reason: "http_error",
+          error: `Bridge responded with HTTP ${res.status}`
+        };
+      }
+      await persistConnectedState(true, deps?.setConnected);
+      const text = await res.text();
+      if (!text) {
+        return { ok: true, status: res.status };
+      }
+      try {
+        return {
+          ok: true,
+          status: res.status,
+          data: JSON.parse(text)
+        };
+      } catch (parseErr) {
+        return {
+          ok: false,
+          status: res.status,
+          reason: "invalid_json",
+          error: parseErr instanceof Error ? parseErr.message : String(parseErr)
+        };
+      }
+    } catch (err) {
+      await persistConnectedState(false, deps?.setConnected);
+      return {
+        ok: false,
+        reason: isTimeoutError(err) ? "timeout" : "unreachable",
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
+  }
 
   // src/background/index.ts
   var ext = getExtensionApi();
   var STORAGE_BLOCKLIST_KEY = "helm_blocklist_config";
   var STORAGE_OVERRIDES_KEY = "helm_site_overrides";
-  var STORAGE_CONNECTED_KEY = "helm_desktop_connected";
   var STORAGE_DAILY_BUDGET_KEY = "helm_daily_budget_usage";
   var STORAGE_FOCUS_CONTEXT_KEY = "helm_focus_context";
   var STORAGE_USAGE_BUFFER_KEY = "helm_usage_buffer";
@@ -501,6 +615,10 @@
   var ALARM_INDEX_SYNC = "helm_index_sync";
   var ALARM_OVERRIDE_CHECK = "helm_override_check";
   var ALARM_USAGE_FLUSH = "helm_usage_flush";
+  function runSafely(task) {
+    void task().catch(() => {
+    });
+  }
   var DEFAULT_BLOCKLIST = normalizeBlocklistConfig({
     enabled: false,
     procrastinationDomains: [...DEFAULT_PROCRASTINATION_DOMAINS],
@@ -607,10 +725,11 @@
   }
   async function notifyAllTabsRecheck() {
     const tabs = await ext.tabs.query({});
+    const message = { type: "RECHECK_BLOCK_STATUS" };
     for (const tab of tabs) {
       if (typeof tab.id === "number" && tab.url && /^https?:\/\//i.test(tab.url)) {
         try {
-          await ext.tabs.sendMessage(tab.id, { type: "RECHECK_BLOCK_STATUS" });
+          await ext.tabs.sendMessage(tab.id, message);
         } catch {
         }
       }
@@ -620,10 +739,11 @@
     const normalized = normalizeBlocklistConfig(config);
     await ext.storage.local.set({ [STORAGE_BLOCKLIST_KEY]: normalized });
     const tabs = await ext.tabs.query({});
+    const message = { type: "BLOCKLIST_UPDATED", config: normalized };
     for (const tab of tabs) {
       if (typeof tab.id === "number" && tab.url && /^https?:\/\//i.test(tab.url)) {
         try {
-          await ext.tabs.sendMessage(tab.id, { type: "BLOCKLIST_UPDATED", config: normalized });
+          await ext.tabs.sendMessage(tab.id, message);
         } catch {
         }
       }
@@ -663,34 +783,12 @@
     }
     return entry;
   }
-  async function bridgeFetch(path, options) {
-    try {
-      const res = await fetch(`${HELM_BRIDGE_BASE_URL}${path}`, {
-        ...options,
-        headers: {
-          "Content-Type": "application/json",
-          "X-Helm-Extension-Version": ext.runtime.getManifest().version,
-          ...options?.headers ?? {}
-        }
-      });
-      if (!res.ok) {
-        await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
-        return { ok: false };
-      }
-      await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: true });
-      const text = await res.text();
-      if (!text) return { ok: true };
-      return { ok: true, data: JSON.parse(text) };
-    } catch {
-      await ext.storage.local.set({ [STORAGE_CONNECTED_KEY]: false });
-      return { ok: false };
-    }
-  }
   async function getBlockStatusForUrl(url) {
     const domain = extractDomain(url);
     const config = await getBlocklistConfig();
     const focusContext = await getFocusContext();
     const budgetUsage = await getDailyBudgetUsage();
+    const desktopConnected = await isDesktopConnected();
     const now = Date.now();
     const lockdownActive = isLockdownActive(config, now);
     const challengePhrase = CHALLENGE_PHRASES[Math.floor(now / 6e4) % CHALLENGE_PHRASES.length] ?? CHALLENGE_PHRASES[0];
@@ -716,7 +814,8 @@
         budgetExhausted,
         calmModeCss: null,
         calmPlatform: null,
-        isBlockedShortRoute: false
+        isBlockedShortRoute: false,
+        desktopConnected
       };
     }
     const isProcrastinationSite = isUrlTargetForBlocking(url, config, focusContext);
@@ -739,7 +838,8 @@
         budgetExhausted,
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
-        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+        desktopConnected
       };
     }
     if (lockdownActive) {
@@ -760,7 +860,8 @@
         budgetExhausted,
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
-        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+        desktopConnected
       };
     }
     if (!windowState.active) {
@@ -781,7 +882,8 @@
         budgetExhausted,
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
-        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+        desktopConnected
       };
     }
     if (dailyBudgetTotalSeconds !== null && !budgetExhausted) {
@@ -802,7 +904,8 @@
         budgetExhausted: false,
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
-        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+        desktopConnected
       };
     }
     const overrides = await getOverrides();
@@ -825,7 +928,8 @@
         budgetExhausted,
         calmModeCss: calmMatch?.css ?? null,
         calmPlatform: calmMatch?.platform ?? null,
-        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+        isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+        desktopConnected
       };
     }
     return {
@@ -845,7 +949,8 @@
       budgetExhausted,
       calmModeCss: calmMatch?.css ?? null,
       calmPlatform: calmMatch?.platform ?? null,
-      isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute)
+      isBlockedShortRoute: Boolean(calmMatch?.isBlockedShortRoute),
+      desktopConnected
     };
   }
   async function reportCurrentActivity() {
@@ -1061,113 +1166,141 @@
     await createRepeatingAlarmSafe(ALARM_INDEX_SYNC, 5);
     await createRepeatingAlarmSafe(ALARM_USAGE_FLUSH, 1);
   }
+  async function ensureAlarmsIfMissing() {
+    await ensureRepeatingAlarmSafe(ALARM_HEARTBEAT, 0.5);
+    await ensureRepeatingAlarmSafe(ALARM_INDEX_SYNC, 5);
+    await ensureRepeatingAlarmSafe(ALARM_USAGE_FLUSH, 1);
+  }
   async function attachHistoryListenerIfGranted() {
     if (historyListenerAttached) return;
     if (!await hasHistoryPermission()) return;
     if (!ext.history?.onVisited) return;
     historyListenerAttached = true;
-    ext.history.onVisited.addListener(async (item) => {
-      const domain = extractDomain(item.url);
-      if (!domain || !item.url) return;
-      await bridgeFetch("/api/extension/history-visit", {
-        method: "POST",
-        body: JSON.stringify({
-          id: item.id,
-          title: (item.title ?? item.url).trim(),
-          url: item.url,
-          domain,
-          visitCount: item.visitCount ?? 1,
-          lastVisitTime: item.lastVisitTime ?? Date.now()
-        })
+    ext.history.onVisited.addListener((item) => {
+      runSafely(async () => {
+        const domain = extractDomain(item.url);
+        if (!domain || !item.url) return;
+        await bridgeFetch("/api/extension/history-visit", {
+          method: "POST",
+          body: JSON.stringify({
+            id: item.id,
+            title: (item.title ?? item.url).trim(),
+            url: item.url,
+            domain,
+            visitCount: item.visitCount ?? 1,
+            lastVisitTime: item.lastVisitTime ?? Date.now()
+          })
+        });
       });
     });
   }
-  ext.runtime.onInstalled.addListener(async () => {
-    await ensureAlarms();
-    await attachHistoryListenerIfGranted();
-    await sendHeartbeatAndPollCommands();
-    await syncTabsAndHistory(true);
-    await collectAndSendOnboardingData();
-    await reportCurrentActivity();
+  ext.runtime.onInstalled.addListener(() => {
+    runSafely(async () => {
+      await ensureAlarms();
+      await attachHistoryListenerIfGranted();
+      await sendHeartbeatAndPollCommands();
+      await syncTabsAndHistory(true);
+      await collectAndSendOnboardingData();
+      await reportCurrentActivity();
+    });
   });
-  ext.runtime.onStartup.addListener(async () => {
-    await ensureAlarms();
-    await attachHistoryListenerIfGranted();
-    await sendHeartbeatAndPollCommands();
-    await syncTabsAndHistory(true);
-    await reportCurrentActivity();
+  ext.runtime.onStartup.addListener(() => {
+    runSafely(async () => {
+      await ensureAlarms();
+      await attachHistoryListenerIfGranted();
+      await sendHeartbeatAndPollCommands();
+      await syncTabsAndHistory(true);
+      await reportCurrentActivity();
+    });
   });
-  void attachHistoryListenerIfGranted();
+  runSafely(ensureAlarmsIfMissing);
+  runSafely(attachHistoryListenerIfGranted);
   if (ext.permissions?.onAdded) {
-    ext.permissions.onAdded.addListener(async (added) => {
-      if (added.permissions?.includes("history")) {
-        await attachHistoryListenerIfGranted();
-        await syncTabsAndHistory(true);
-        await collectAndSendOnboardingData();
-      }
+    ext.permissions.onAdded.addListener((added) => {
+      runSafely(async () => {
+        if (added.permissions?.includes("history")) {
+          await attachHistoryListenerIfGranted();
+          await syncTabsAndHistory(true);
+          await collectAndSendOnboardingData();
+        }
+      });
     });
   }
-  ext.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name === ALARM_HEARTBEAT) {
-      await sendHeartbeatAndPollCommands();
-      await reportCurrentActivity();
-      return;
-    }
-    if (alarm.name === ALARM_INDEX_SYNC) {
-      await syncTabsAndHistory(true);
-      return;
-    }
-    if (alarm.name === ALARM_USAGE_FLUSH) {
-      await flushUsageBuffer();
-      return;
-    }
-    if (alarm.name.startsWith(`${ALARM_OVERRIDE_CHECK}:`)) {
-      const domain = alarm.name.slice(`${ALARM_OVERRIDE_CHECK}:`.length);
-      await getOverrides();
-      const tabs = await ext.tabs.query({});
-      for (const tab of tabs) {
-        if (typeof tab.id === "number" && extractDomain(tab.url) === domain) {
-          try {
-            await ext.tabs.sendMessage(tab.id, { type: "RECHECK_BLOCK_STATUS" });
-          } catch {
-          }
-        }
-      }
-      await reportCurrentActivity();
-    }
-  });
-  ext.tabs.onActivated.addListener(async () => {
-    await reportCurrentActivity();
-    await sendHeartbeatAndPollCommands();
-  });
-  ext.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-    if (changeInfo.status === "complete" && tab.url) {
-      if (isHelmOAuthCallbackUrl(tab.url)) {
-        await bridgeFetch("/api/extension/focus-helm", { method: "POST", body: "{}" });
-        try {
-          await ext.tabs.remove(tabId);
-        } catch {
-        }
+  ext.alarms.onAlarm.addListener((alarm) => {
+    runSafely(async () => {
+      if (alarm.name === ALARM_HEARTBEAT) {
+        await sendHeartbeatAndPollCommands();
+        await reportCurrentActivity();
         return;
       }
-      await syncTabsAndHistory(false);
+      if (alarm.name === ALARM_INDEX_SYNC) {
+        await syncTabsAndHistory(true);
+        return;
+      }
+      if (alarm.name === ALARM_USAGE_FLUSH) {
+        await flushUsageBuffer();
+        return;
+      }
+      if (alarm.name.startsWith(`${ALARM_OVERRIDE_CHECK}:`)) {
+        const domain = alarm.name.slice(`${ALARM_OVERRIDE_CHECK}:`.length);
+        await getOverrides();
+        const tabs = await ext.tabs.query({});
+        const recheckMessage = { type: "RECHECK_BLOCK_STATUS" };
+        for (const tab of tabs) {
+          if (typeof tab.id === "number" && extractDomain(tab.url) === domain) {
+            try {
+              await ext.tabs.sendMessage(tab.id, recheckMessage);
+            } catch {
+            }
+          }
+        }
+        await reportCurrentActivity();
+      }
+    });
+  });
+  ext.tabs.onActivated.addListener(() => {
+    runSafely(async () => {
       await reportCurrentActivity();
-    }
+      await sendHeartbeatAndPollCommands();
+    });
   });
-  ext.tabs.onRemoved.addListener(async () => {
-    await syncTabsAndHistory(false);
+  ext.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    runSafely(async () => {
+      if (changeInfo.status === "complete" && tab.url) {
+        if (isHelmOAuthCallbackUrl(tab.url)) {
+          await bridgeFetch("/api/extension/focus-helm", { method: "POST", body: "{}" });
+          try {
+            await ext.tabs.remove(tabId);
+          } catch {
+          }
+          return;
+        }
+        await syncTabsAndHistory(false);
+        await reportCurrentActivity();
+      }
+    });
   });
-  ext.windows.onFocusChanged.addListener(async () => {
-    await reportCurrentActivity();
-    await sendHeartbeatAndPollCommands();
+  ext.tabs.onRemoved.addListener(() => {
+    runSafely(async () => {
+      await syncTabsAndHistory(false);
+    });
+  });
+  ext.windows.onFocusChanged.addListener(() => {
+    runSafely(async () => {
+      await reportCurrentActivity();
+      await sendHeartbeatAndPollCommands();
+    });
   });
   if (ext.idle?.onStateChanged) {
-    ext.idle.onStateChanged.addListener(async () => {
-      await reportCurrentActivity();
+    ext.idle.onStateChanged.addListener(() => {
+      runSafely(async () => {
+        await reportCurrentActivity();
+      });
     });
   }
-  ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    (async () => {
+  ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
+    const message = rawMessage;
+    runSafely(async () => {
       try {
         switch (message?.type) {
           case "GET_BLOCK_STATUS": {
@@ -1207,13 +1340,22 @@
               method: "POST",
               body: JSON.stringify({ fromBlocker, domain })
             });
+            if (!res.ok) {
+              sendResponse({
+                ok: false,
+                desktopReachable: false,
+                reason: res.reason,
+                error: HELM_DESKTOP_OFFLINE_MESSAGE
+              });
+              return;
+            }
             if (message.closeTab && typeof sender.tab?.id === "number") {
               try {
                 await ext.tabs.remove(sender.tab.id);
               } catch {
               }
             }
-            sendResponse({ ok: res.ok });
+            sendResponse({ ok: true, desktopReachable: true });
             return;
           }
           case "CREATE_TASK": {
@@ -1222,13 +1364,21 @@
               method: "POST",
               body: JSON.stringify(payload)
             });
-            sendResponse({ ok: res.ok, data: res.data });
+            if (!res.ok) {
+              sendResponse({
+                ok: false,
+                desktopReachable: false,
+                reason: res.reason,
+                error: HELM_DESKTOP_OFFLINE_MESSAGE
+              });
+              return;
+            }
+            sendResponse({ ok: true, desktopReachable: true, data: res.data });
             return;
           }
           case "GET_POPUP_STATE": {
             await sendHeartbeatAndPollCommands();
-            const stored = await ext.storage.local.get(STORAGE_CONNECTED_KEY);
-            const connected = Boolean(stored[STORAGE_CONNECTED_KEY]);
+            const connected = await isDesktopConnected();
             const [activeTab] = await ext.tabs.query({ active: true, currentWindow: true });
             const blockStatus = await getBlockStatusForUrl(activeTab?.url);
             const blocklist = await getBlocklistConfig();
@@ -1236,7 +1386,7 @@
             const browserName = detectBrowserName();
             const historyGranted = await hasHistoryPermission();
             const historySupported = browserName !== "Safari" && (isHistoryApiSupported() || Boolean(ext.permissions?.request));
-            sendResponse({
+            const snapshot = {
               ok: true,
               connected,
               browserName,
@@ -1252,7 +1402,8 @@
               lockdownActive: isLockdownActive(blocklist),
               calmPlatform,
               calmPlatformEnabled: calmPlatform ? Boolean(blocklist.calmMode[calmPlatform]) : false
-            });
+            };
+            sendResponse(snapshot);
             return;
           }
           case "HISTORY_PERMISSION_GRANTED": {
@@ -1282,11 +1433,11 @@
               updatedAt: Date.now()
             };
             await saveBlocklistConfig(nextConfig);
-            await bridgeFetch("/api/extension/blocklist", {
+            const syncRes = await bridgeFetch("/api/extension/blocklist", {
               method: "POST",
               body: JSON.stringify(nextConfig)
             });
-            sendResponse({ ok: true, blocked: !exists });
+            sendResponse({ ok: true, blocked: !exists, syncedToDesktop: syncRes.ok });
             return;
           }
           case "TOGGLE_CALM_PLATFORM": {
@@ -1306,11 +1457,11 @@
               updatedAt: Date.now()
             };
             await saveBlocklistConfig(nextConfig);
-            await bridgeFetch("/api/extension/blocklist", {
+            const syncRes = await bridgeFetch("/api/extension/blocklist", {
               method: "POST",
               body: JSON.stringify(nextConfig)
             });
-            sendResponse({ ok: true, enabled: nextEnabled });
+            sendResponse({ ok: true, enabled: nextEnabled, syncedToDesktop: syncRes.ok });
             return;
           }
           default:
@@ -1319,7 +1470,7 @@
       } catch (err) {
         sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
       }
-    })();
+    });
     return true;
   });
 })();

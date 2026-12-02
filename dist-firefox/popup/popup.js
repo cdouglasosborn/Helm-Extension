@@ -10,6 +10,12 @@ function getExtensionAppEnv() {
 function getBridgePort(env = getExtensionAppEnv()) {
   return env === "dev" ? DEV_BRIDGE_PORT : PROD_BRIDGE_PORT;
 }
+function getBridgeBaseUrl(env) {
+  if (env === void 0 && true && "http://127.0.0.1:13793".trim().length > 0) {
+    return "http://127.0.0.1:13793".trim().replace(/\/+$/, "");
+  }
+  return `http://127.0.0.1:${getBridgePort(env ?? getExtensionAppEnv())}`;
+}
 
 // src/shared/browserApi.ts
 function getExtensionApi() {
@@ -29,6 +35,29 @@ function detectBrowserName(userAgent = typeof navigator !== "undefined" ? naviga
   if (/Chrome\//i.test(ua) || /Chromium\//i.test(ua)) return "Chrome";
   return "Browser";
 }
+async function sendExtensionMessage(message2, api = getExtensionApi()) {
+  try {
+    const response = await api.runtime.sendMessage(message2);
+    if (response && typeof response === "object" && "ok" in response) {
+      return response;
+    }
+    return {
+      ok: false,
+      desktopReachable: false,
+      error: "No response from Helm background service worker"
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      desktopReachable: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+
+// src/shared/protocol.ts
+var HELM_BRIDGE_BASE_URL = getBridgeBaseUrl();
+var HELM_DESKTOP_OFFLINE_MESSAGE = "Helm Desktop not running";
 
 // ../../node_modules/date-fns/constants.js
 var daysInYear = 365.2425;
@@ -2451,6 +2480,7 @@ var pageDomainEl = document.getElementById("page-domain");
 var pageUrlEl = document.getElementById("page-url");
 var connectionPill = document.getElementById("connection-pill");
 var connectionLabel = document.getElementById("connection-label");
+var desktopOfflineBanner = document.getElementById("desktop-offline-banner");
 var envBadgeEl = document.getElementById("env-badge");
 var submitBtn = document.getElementById("submit-btn");
 var feedbackEl = document.getElementById("feedback");
@@ -2463,6 +2493,13 @@ var form = document.getElementById("task-form");
 function showFeedback(text, kind) {
   feedbackEl.textContent = text;
   feedbackEl.className = `feedback ${kind}`;
+}
+function setDesktopConnectedUi(connected) {
+  connectionPill.className = `status-pill ${connected ? "connected" : "disconnected"}`;
+  connectionLabel.textContent = connected ? "Helm Active" : HELM_DESKTOP_OFFLINE_MESSAGE;
+  if (desktopOfflineBanner) {
+    desktopOfflineBanner.classList.toggle("hidden", connected);
+  }
 }
 function updateParsedPreview() {
   const parsed = parseRapidTaskInput2(taskInput.value, /* @__PURE__ */ new Date(), selectedBucket);
@@ -2508,18 +2545,16 @@ function renderEnvBadge() {
   }
   envBadgeEl.textContent = env === "dev" ? "DEV" : "STAGING";
   envBadgeEl.className = `env-badge ${env}`;
-  envBadgeEl.title = `Helm Extension ${env === "dev" ? "Development" : "Staging"} build (127.0.0.1:${getBridgePort(env)})`;
+  envBadgeEl.title = `Helm Extension ${env === "dev" ? "Development" : "Staging"} build (bridge port ${getBridgePort(env)})`;
 }
 async function init() {
   renderEnvBadge();
-  const res = await ext.runtime.sendMessage({ type: "GET_POPUP_STATE" });
-  if (res?.ok) {
-    const connected = Boolean(res.connected);
-    if (typeof res.browserName === "string" && res.browserName) {
+  const res = await sendExtensionMessage({ type: "GET_POPUP_STATE" }, ext);
+  if (res.ok) {
+    setDesktopConnectedUi(Boolean(res.connected));
+    if (res.browserName) {
       browserName = res.browserName;
     }
-    connectionPill.className = `status-pill ${connected ? "connected" : "disconnected"}`;
-    connectionLabel.textContent = connected ? "Helm Active" : "Standalone Mode";
     if (res.historySupported && !res.historyGranted) {
       historyOptInRow.classList.remove("hidden");
     } else {
@@ -2538,10 +2573,14 @@ async function init() {
         pageChipEl.classList.remove("hidden");
       }
     }
-    isDomainBlocked = Boolean(res.blockStatus?.isProcrastinationSite);
+    isDomainBlocked = Boolean(res.blockStatus.isProcrastinationSite);
     isLockdownActive = Boolean(res.lockdownActive);
-    currentCalmPlatform = typeof res.calmPlatform === "string" ? res.calmPlatform : null;
+    currentCalmPlatform = res.calmPlatform;
     isCalmEnabled = Boolean(res.calmPlatformEnabled);
+    updateBlockButtonLabel();
+    updateParsedPreview();
+  } else {
+    setDesktopConnectedUi(false);
     updateBlockButtonLabel();
     updateParsedPreview();
   }
@@ -2592,14 +2631,16 @@ form.addEventListener("submit", async (e) => {
     priority: hasPriorityToken ? parsed.priority : selectedPriority,
     targetApp: hasAppToken ? parsed.targetApp : browserName
   };
-  const res = await ext.runtime.sendMessage({ type: "CREATE_TASK", payload });
+  const res = await sendExtensionMessage({ type: "CREATE_TASK", payload }, ext);
   submitBtn.disabled = false;
-  if (res?.ok) {
+  if (res.ok) {
+    setDesktopConnectedUi(true);
     showFeedback(`Added to ${payload.bucket} in Helm!`, "success");
     window.setTimeout(() => window.close(), 750);
   } else {
+    setDesktopConnectedUi(false);
     showFeedback(
-      "Helm desktop app is not running. Site blocking & Calm Mode still work standalone.",
+      `${HELM_DESKTOP_OFFLINE_MESSAGE}. Site blocking & Calm Mode still work standalone.`,
       "error"
     );
   }
@@ -2609,7 +2650,7 @@ enableHistoryBtn.addEventListener("click", async () => {
     const granted = await ext.permissions.request({ permissions: ["history"] });
     if (granted) {
       historyOptInRow.classList.add("hidden");
-      await ext.runtime.sendMessage({ type: "HISTORY_PERMISSION_GRANTED" });
+      await sendExtensionMessage({ type: "HISTORY_PERMISSION_GRANTED" }, ext);
       showFeedback("History search enabled for Helm.", "success");
     } else {
       showFeedback("History access stays off. All other features work normally.", "error");
@@ -2620,12 +2661,16 @@ enableHistoryBtn.addEventListener("click", async () => {
 });
 toggleCalmBtn.addEventListener("click", async () => {
   if (!currentCalmPlatform) return;
-  const res = await ext.runtime.sendMessage({
-    type: "TOGGLE_CALM_PLATFORM",
-    platform: currentCalmPlatform
-  });
-  if (res?.ok) {
+  const res = await sendExtensionMessage(
+    {
+      type: "TOGGLE_CALM_PLATFORM",
+      platform: currentCalmPlatform
+    },
+    ext
+  );
+  if (res.ok) {
     isCalmEnabled = Boolean(res.enabled);
+    setDesktopConnectedUi(res.syncedToDesktop);
     updateBlockButtonLabel();
     showFeedback(
       isCalmEnabled ? "Calm Mode enabled for this site." : "Calm Mode disabled for this site.",
@@ -2635,23 +2680,35 @@ toggleCalmBtn.addEventListener("click", async () => {
 });
 toggleBlockBtn.addEventListener("click", async () => {
   if (!currentDomain) return;
-  const res = await ext.runtime.sendMessage({
-    type: "TOGGLE_BLOCK_DOMAIN",
-    domain: currentDomain
-  });
-  if (res?.ok) {
+  const res = await sendExtensionMessage(
+    {
+      type: "TOGGLE_BLOCK_DOMAIN",
+      domain: currentDomain
+    },
+    ext
+  );
+  if (res.ok) {
     isDomainBlocked = Boolean(res.blocked);
+    setDesktopConnectedUi(res.syncedToDesktop);
     updateBlockButtonLabel();
     showFeedback(
       isDomainBlocked ? `Pip will now guard ${currentDomain}.` : `Removed ${currentDomain} from blocklist.`,
       "success"
     );
-  } else if (res?.error) {
+  } else if (res.error) {
     showFeedback(String(res.error), "error");
   }
 });
 openHelmBtn.addEventListener("click", async () => {
-  await ext.runtime.sendMessage({ type: "FOCUS_HELM", closeTab: false });
-  window.close();
+  const res = await sendExtensionMessage({ type: "FOCUS_HELM", closeTab: false }, ext);
+  if (res.ok) {
+    window.close();
+  } else {
+    setDesktopConnectedUi(false);
+    showFeedback(
+      `${HELM_DESKTOP_OFFLINE_MESSAGE}. Launch Helm Desktop to open it.`,
+      "error"
+    );
+  }
 });
 void init();
