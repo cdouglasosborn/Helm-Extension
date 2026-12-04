@@ -1,4 +1,4 @@
-import { getBridgeBaseUrl, getBridgePort, getExtensionAppEnv } from '../shared/appEnv';
+import { getBridgePort, getExtensionAppEnv } from '../shared/appEnv';
 import {
   detectBrowserName,
   getExtensionApi,
@@ -17,8 +17,6 @@ import {
   type TaskPriority,
 } from '../shared/protocol';
 import { parseRapidTaskInput } from '../shared/taskParser';
-
-const bridgeHostLabel = getBridgeBaseUrl().replace(/^https?:\/\//, '');
 
 const ext = getExtensionApi();
 const isOnboardingPage =
@@ -112,7 +110,7 @@ function setConsentButtonsDisabled(disabled: boolean): void {
 
 function updatePrivacyBar(): void {
   if (consentState.status === 'granted') {
-    privacyBarTextEl.textContent = `Local sync: On (${bridgeHostLabel})`;
+    privacyBarTextEl.textContent = 'Local sync: On';
     managePrivacyBtn.textContent = 'Manage / Revoke';
   } else {
     privacyBarTextEl.textContent = 'Tab & history sync: Off';
@@ -173,8 +171,8 @@ function showOnboardingDoneView(granted: boolean): void {
   if (granted) {
     onboardingDoneTitleEl.textContent = 'Connected to Helm Desktop';
     onboardingDoneBodyEl.textContent = historyGranted
-      ? `Tab indexing, active tab Browser Guard, and 90-day history search are enabled over ${bridgeHostLabel}. You can revoke consent anytime from the Helm toolbar popup.`
-      : `Tab indexing and active tab Browser Guard are enabled over ${bridgeHostLabel}. History remains off unless you enable it later. You can revoke consent anytime from the Helm toolbar popup.`;
+      ? 'Tab indexing, active tab Browser Guard, and 90-day history search are enabled locally. You can revoke consent anytime from the Helm toolbar popup.'
+      : 'Tab indexing and active tab Browser Guard are enabled locally. History remains off unless you enable it later. You can revoke consent anytime from the Helm toolbar popup.';
   } else {
     onboardingDoneTitleEl.textContent = 'Local-only mode active';
     onboardingDoneBodyEl.textContent =
@@ -336,7 +334,7 @@ consentAllowBtn.addEventListener('click', async () => {
       showOnboardingDoneView(true);
     } else {
       showMainView();
-      showFeedback(`Connected to Helm Desktop over ${bridgeHostLabel}.`, 'success');
+      showFeedback('Connected to Helm Desktop.', 'success');
     }
   } catch {
     showConsentFeedback('Could not reach Helm extension background service.', 'error');

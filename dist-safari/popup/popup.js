@@ -2497,6 +2497,9 @@ var PRO_FEATURE_LIST = ALL_PRO_FEATURES.map((id) => PRO_FEATURES[id]);
 var DEFAULT_WRAP_UP_REMINDER_MINUTES = 16 * 60 + 55;
 var DEFAULT_WEEKLY_REVIEW_REMINDER_MINUTES = 16 * 60 + 55;
 
+// ../../packages/core/src/ics/index.ts
+var MAX_ICS_RESPONSE_BYTES = 5 * 1024 * 1024;
+
 // ../../packages/core/src/crypto/snapshotCrypto.ts
 var textEncoder = new TextEncoder();
 var textDecoder = new TextDecoder();
@@ -2519,7 +2522,6 @@ function parseRapidTaskInput2(rawInput, baseDate = /* @__PURE__ */ new Date(), d
 }
 
 // src/popup/popup.ts
-var bridgeHostLabel = getBridgeBaseUrl().replace(/^https?:\/\//, "");
 var ext = getExtensionApi();
 var isOnboardingPage = new URLSearchParams(window.location.search).get("onboarding") === "1";
 document.body.classList.toggle("onboarding-page", isOnboardingPage);
@@ -2600,7 +2602,7 @@ function setConsentButtonsDisabled(disabled) {
 }
 function updatePrivacyBar() {
   if (consentState.status === "granted") {
-    privacyBarTextEl.textContent = `Local sync: On (${bridgeHostLabel})`;
+    privacyBarTextEl.textContent = "Local sync: On";
     managePrivacyBtn.textContent = "Manage / Revoke";
   } else {
     privacyBarTextEl.textContent = "Tab & history sync: Off";
@@ -2648,7 +2650,7 @@ function showOnboardingDoneView(granted) {
   onboardingDoneEl.classList.remove("hidden");
   if (granted) {
     onboardingDoneTitleEl.textContent = "Connected to Helm Desktop";
-    onboardingDoneBodyEl.textContent = historyGranted ? `Tab indexing, active tab Browser Guard, and 90-day history search are enabled over ${bridgeHostLabel}. You can revoke consent anytime from the Helm toolbar popup.` : `Tab indexing and active tab Browser Guard are enabled over ${bridgeHostLabel}. History remains off unless you enable it later. You can revoke consent anytime from the Helm toolbar popup.`;
+    onboardingDoneBodyEl.textContent = historyGranted ? "Tab indexing, active tab Browser Guard, and 90-day history search are enabled locally. You can revoke consent anytime from the Helm toolbar popup." : "Tab indexing and active tab Browser Guard are enabled locally. History remains off unless you enable it later. You can revoke consent anytime from the Helm toolbar popup.";
   } else {
     onboardingDoneTitleEl.textContent = "Local-only mode active";
     onboardingDoneBodyEl.textContent = "No browsing history, tab lists, or onboarding site data were read or sent. Quick Add, Browser Guard, and Calm Mode still work normally, and you can connect later from the Helm popup.";
@@ -2786,7 +2788,7 @@ consentAllowBtn.addEventListener("click", async () => {
       showOnboardingDoneView(true);
     } else {
       showMainView();
-      showFeedback(`Connected to Helm Desktop over ${bridgeHostLabel}.`, "success");
+      showFeedback("Connected to Helm Desktop.", "success");
     }
   } catch {
     showConsentFeedback("Could not reach Helm extension background service.", "error");

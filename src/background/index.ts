@@ -62,6 +62,7 @@ import {
   bridgeFetch as rawBridgeFetch,
   isDesktopConnected,
 } from './bridgeClient';
+import { focusOrOpenTab } from './focusTab';
 
 const ext = getExtensionApi();
 
@@ -697,13 +698,9 @@ async function closeOAuthTabsAndFocusHelm(): Promise<void> {
 async function executeCommand(cmd: ExtensionCommand): Promise<void> {
   switch (cmd.type) {
     case 'focus_tab': {
-      try {
-        if (typeof cmd.windowId === 'number') {
-          await ext.windows.update(cmd.windowId, { focused: true });
-        }
-        await ext.tabs.update(cmd.tabId, { active: true });
-      } catch {
-        // Tab may have been closed
+      const result = await focusOrOpenTab(cmd);
+      if (result.method === 'url_match' || result.method === 'url_created') {
+        await syncTabsAndHistory(false);
       }
       break;
     }
@@ -1007,10 +1004,13 @@ ext.tabs.onRemoved.addListener(() =>
   }),
 );
 
-ext.windows.onFocusChanged.addListener(() =>
+ext.windows.onFocusChanged.addListener((windowId) =>
   runSafely(async () => {
+    const noneId = ext.windows?.WINDOW_ID_NONE ?? -1;
+    if (windowId !== noneId) {
+      await sendHeartbeatAndPollCommands();
+    }
     await reportCurrentActivity();
-    await sendHeartbeatAndPollCommands();
   }),
 );
 
@@ -1024,8 +1024,26 @@ if (ext.idle?.onStateChanged) {
 
 // ==================== Content Script & Popup Messaging ====================
 
+const POPUP_ONLY_MESSAGE_TYPES = new Set<string>([
+  'SET_DATA_CONSENT',
+  'HISTORY_PERMISSION_GRANTED',
+  'TOGGLE_BLOCK_DOMAIN',
+  'TOGGLE_CALM_PLATFORM',
+  'GET_POPUP_STATE',
+  'GET_DATA_CONSENT',
+  'CREATE_TASK',
+]);
+
 ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
+  if (ext.runtime?.id && sender?.id && sender.id !== ext.runtime.id) {
+    sendResponse({ ok: false, error: 'Untrusted message sender' });
+    return false;
+  }
   const message = rawMessage as ExtensionRuntimeMessage | undefined;
+  if (message?.type && POPUP_ONLY_MESSAGE_TYPES.has(message.type) && sender?.tab != null) {
+    sendResponse({ ok: false, error: 'Privileged message not permitted from content script' });
+    return false;
+  }
   runSafely(async () => {
     try {
       switch (message?.type) {

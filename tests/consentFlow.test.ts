@@ -691,7 +691,9 @@ describe('Popup consent disclosure UI (src/popup/popup.html)', () => {
     expect(html).toContain('90-day browsing history');
     expect(html).toContain('Browser Guard');
     expect(html).toContain('top 50 visited sites');
-    expect(html).toContain('127.0.0.1:13793');
+    expect(html).toContain('Sent locally only');
+    expect(html).toContain('local Helm Desktop app');
+    expect(html).not.toMatch(/127\.0\.0\.1|13793/);
     expect(html).toContain('never sold');
     expect(html).toContain('Revoke');
 

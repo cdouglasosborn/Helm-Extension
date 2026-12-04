@@ -27,6 +27,15 @@ const BANNER_HOST_ID = 'helm-procrastination-banner-host';
 const DIM_STYLE_ID = 'helm-dim-bw-style';
 const CALM_STYLE_ID = 'helm-calm-mode-style';
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 let countdownTimer: number | null = null;
 let pillFeedbackTimer: number | null = null;
 let lockdownTimer: number | null = null;
@@ -316,13 +325,13 @@ function showBlockerOverlay(domain: string, status: BlockStatusSnapshot): void {
     gateLocked,
   });
 
-  const safeDomain = domain.replace(/</g, '&lt;');
+  const safeDomain = escapeHtml(domain);
   const eyebrowText = lockdownActive
     ? "Captain's Lockdown Active"
     : isShortsGuard
       ? 'Helm Calm Mode'
       : status.windowReason
-        ? `Captain Pip · ${status.windowReason.replace(/</g, '&lt;')}`
+        ? `Captain Pip · ${escapeHtml(status.windowReason)}`
         : 'Captain Pip spotted a detour';
 
   const headingText = lockdownActive
@@ -681,7 +690,7 @@ function showBlockerOverlay(domain: string, status: BlockStatusSnapshot): void {
               aria-valuemin="0"
               aria-valuemax="100"
               aria-valuenow="0"
-              aria-valuetext="${initialGate.cueText}"
+              aria-valuetext="${escapeHtml(initialGate.cueText)}"
             >
               ${
                 initialGate.visualMode === 'ring'
@@ -691,15 +700,15 @@ function showBlockerOverlay(domain: string, status: BlockStatusSnapshot): void {
                   <span class="breathing-ring-count" id="helm-breathing-ring-count">${initialGate.remainingSeconds}</span>
                 </div>
                 <div class="breathing-copy breathing-ring-copy">
-                  <div class="breathing-headline" id="helm-breathing-headline">${initialGate.headline}</div>
-                  <div class="breathing-cue" id="helm-breathing-cue">${initialGate.cueText}</div>
+                  <div class="breathing-headline" id="helm-breathing-headline">${escapeHtml(initialGate.headline)}</div>
+                  <div class="breathing-cue" id="helm-breathing-cue">${escapeHtml(initialGate.cueText)}</div>
                 </div>
               `
                   : ''
               }
               <div class="breathing-linear-wrap">
                 <div class="breathing-linear-header">
-                  <span class="breathing-headline" id="helm-breathing-linear-headline">${initialGate.headline}</span>
+                  <span class="breathing-headline" id="helm-breathing-linear-headline">${escapeHtml(initialGate.headline)}</span>
                   <span class="breathing-cue" id="helm-breathing-linear-count">${initialGate.remainingSeconds}s</span>
                 </div>
                 <div class="breathing-linear-track" aria-hidden="true">
@@ -739,14 +748,14 @@ function showBlockerOverlay(domain: string, status: BlockStatusSnapshot): void {
           class="desktop-status${status.desktopConnected ? ' hidden' : ''}"
           role="status"
           aria-live="polite"
-        >${HELM_DESKTOP_OFFLINE_MESSAGE} · Browser Guard stays active.</div>
+        >${escapeHtml(HELM_DESKTOP_OFFLINE_MESSAGE)} · Browser Guard stays active.</div>
         ${
           requireChallenge && initialActions.showBypassSection
             ? `
           <div class="challenge-box" id="helm-challenge-box">
             <div class="challenge-prompt">
               Type this sentence exactly to unlock <span class="domain">${safeDomain}</span>:
-              <span class="challenge-phrase">${challengePhrase.replace(/</g, '&lt;')}</span>
+              <span class="challenge-phrase">${escapeHtml(challengePhrase)}</span>
             </div>
             <input type="text" id="helm-challenge-input" class="challenge-input" autocomplete="off" spellcheck="false" placeholder="Type the phrase above…" />
             <button type="button" class="btn-secondary" id="helm-challenge-submit" disabled>Confirm unlock</button>

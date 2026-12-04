@@ -142,7 +142,7 @@ export interface CreateTaskFromExtensionPayload {
 }
 
 export type ExtensionCommand =
-  | { id: string; type: 'focus_tab'; tabId: number; windowId?: number }
+  | { id: string; type: 'focus_tab'; tabId: number; windowId?: number; url?: string }
   | { id: string; type: 'open_url'; url: string }
   | { id: string; type: 'close_oauth_tabs'; providerId?: string }
   | { id: string; type: 'sync_full_index' }

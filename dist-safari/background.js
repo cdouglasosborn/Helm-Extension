@@ -349,7 +349,7 @@
     if (!rawUrl) return false;
     try {
       const parsed = new URL(rawUrl);
-      if ((parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && parsed.port === String(getOAuthLoopbackPort(env)) && parsed.pathname === "/callback") {
+      if ((parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && parsed.port === String(getOAuthLoopbackPort(env)) && (parsed.pathname === "/callback" || parsed.pathname === "/auth/callback")) {
         return true;
       }
       return false;
@@ -695,6 +695,49 @@
         error: err instanceof Error ? err.message : String(err)
       };
     }
+  }
+
+  // src/background/focusTab.ts
+  async function focusBrowserWindow(windowsApi, windowId) {
+    try {
+      const win = await windowsApi.get(windowId);
+      const updateProps = win?.state === "minimized" ? { focused: true, state: "normal" } : { focused: true };
+      await windowsApi.update(windowId, updateProps);
+    } catch {
+      await windowsApi.update(windowId, { focused: true });
+    }
+  }
+  async function focusOrOpenTab(cmd, apis) {
+    const ext2 = apis ?? getExtensionApi();
+    try {
+      const liveTab = await ext2.tabs.get(cmd.tabId);
+      const targetWindowId = typeof liveTab?.windowId === "number" ? liveTab.windowId : cmd.windowId;
+      if (typeof targetWindowId === "number") {
+        await focusBrowserWindow(ext2.windows, targetWindowId);
+      }
+      await ext2.tabs.update(cmd.tabId, { active: true });
+      return { focused: true, method: "tab_id" };
+    } catch {
+    }
+    if (typeof cmd.url === "string" && /^https?:\/\//i.test(cmd.url)) {
+      try {
+        const allTabs = await ext2.tabs.query({});
+        const matchingTab = allTabs.find(
+          (t) => typeof t.id === "number" && t.url === cmd.url
+        );
+        if (matchingTab) {
+          if (typeof matchingTab.windowId === "number") {
+            await focusBrowserWindow(ext2.windows, matchingTab.windowId);
+          }
+          await ext2.tabs.update(matchingTab.id, { active: true });
+          return { focused: true, method: "url_match" };
+        }
+        await ext2.tabs.create({ url: cmd.url, active: true });
+        return { focused: true, method: "url_created" };
+      } catch {
+      }
+    }
+    return { focused: false, method: "none" };
   }
 
   // src/background/index.ts
@@ -1237,12 +1280,9 @@
   async function executeCommand(cmd) {
     switch (cmd.type) {
       case "focus_tab": {
-        try {
-          if (typeof cmd.windowId === "number") {
-            await ext.windows.update(cmd.windowId, { focused: true });
-          }
-          await ext.tabs.update(cmd.tabId, { active: true });
-        } catch {
+        const result = await focusOrOpenTab(cmd);
+        if (result.method === "url_match" || result.method === "url_created") {
+          await syncTabsAndHistory(false);
         }
         break;
       }
@@ -1498,9 +1538,12 @@
     })
   );
   ext.windows.onFocusChanged.addListener(
-    () => runSafely(async () => {
+    (windowId) => runSafely(async () => {
+      const noneId = ext.windows?.WINDOW_ID_NONE ?? -1;
+      if (windowId !== noneId) {
+        await sendHeartbeatAndPollCommands();
+      }
       await reportCurrentActivity();
-      await sendHeartbeatAndPollCommands();
     })
   );
   if (ext.idle?.onStateChanged) {
@@ -1510,8 +1553,25 @@
       })
     );
   }
+  var POPUP_ONLY_MESSAGE_TYPES = /* @__PURE__ */ new Set([
+    "SET_DATA_CONSENT",
+    "HISTORY_PERMISSION_GRANTED",
+    "TOGGLE_BLOCK_DOMAIN",
+    "TOGGLE_CALM_PLATFORM",
+    "GET_POPUP_STATE",
+    "GET_DATA_CONSENT",
+    "CREATE_TASK"
+  ]);
   ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
+    if (ext.runtime?.id && sender?.id && sender.id !== ext.runtime.id) {
+      sendResponse({ ok: false, error: "Untrusted message sender" });
+      return false;
+    }
     const message = rawMessage;
+    if (message?.type && POPUP_ONLY_MESSAGE_TYPES.has(message.type) && sender?.tab != null) {
+      sendResponse({ ok: false, error: "Privileged message not permitted from content script" });
+      return false;
+    }
     runSafely(async () => {
       try {
         switch (message?.type) {

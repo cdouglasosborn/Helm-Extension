@@ -399,11 +399,11 @@ export function isHelmOAuthCallbackUrl(
   if (!rawUrl) return false;
   try {
     const parsed = new URL(rawUrl);
-    // Direct local loopback callback from Helm's OAuthManager (13791 prod / 23791 dev)
+    // Direct local loopback callback from Helm's OAuthManager (/callback) or AuthManager (/auth/callback)
     if (
       (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
       parsed.port === String(getOAuthLoopbackPort(env)) &&
-      parsed.pathname === '/callback'
+      (parsed.pathname === '/callback' || parsed.pathname === '/auth/callback')
     ) {
       return true;
     }
